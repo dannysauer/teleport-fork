@@ -1,12 +1,12 @@
 diff --git a/lib/auth/auth_with_roles.go b/lib/auth/auth_with_roles.go
-index 58872c11ce..637c670d1b 100644
+index 104bdba7..eacc7310 100644
 --- a/lib/auth/auth_with_roles.go
 +++ b/lib/auth/auth_with_roles.go
-@@ -4431,13 +4431,6 @@ func (a *ServerWithRoles) UpsertOIDCConnector(ctx context.Context, connector typ
+@@ -5313,13 +5313,6 @@ func (a *ServerWithRoles) UpsertOIDCConnector(ctx context.Context, connector typ
  	if err := a.authConnectorAction(types.KindOIDC, types.VerbUpdate); err != nil {
  		return nil, trace.Wrap(err)
  	}
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -16,11 +16,11 @@ index 58872c11ce..637c670d1b 100644
  	// Support reused MFA for bulk tctl create requests.
  	if err := a.context.AuthorizeAdminActionAllowReusedMFA(); err != nil {
  		return nil, trace.Wrap(err)
-@@ -4452,13 +4445,6 @@ func (a *ServerWithRoles) UpdateOIDCConnector(ctx context.Context, connector typ
+@@ -5334,13 +5327,6 @@ func (a *ServerWithRoles) UpdateOIDCConnector(ctx context.Context, connector typ
  	if err := a.authConnectorAction(types.KindOIDC, types.VerbUpdate); err != nil {
  		return nil, trace.Wrap(err)
  	}
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -30,11 +30,11 @@ index 58872c11ce..637c670d1b 100644
  	if err := a.context.AuthorizeAdminActionAllowReusedMFA(); err != nil {
  		return nil, trace.Wrap(err)
  	}
-@@ -4472,13 +4458,6 @@ func (a *ServerWithRoles) CreateOIDCConnector(ctx context.Context, connector typ
+@@ -5354,13 +5340,6 @@ func (a *ServerWithRoles) CreateOIDCConnector(ctx context.Context, connector typ
  	if err := a.authConnectorAction(types.KindOIDC, types.VerbCreate); err != nil {
  		return nil, trace.Wrap(err)
  	}
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -44,11 +44,11 @@ index 58872c11ce..637c670d1b 100644
  	// Support reused MFA for bulk tctl create requests.
  	if err := a.context.AuthorizeAdminActionAllowReusedMFA(); err != nil {
  		return nil, trace.Wrap(err)
-@@ -4534,13 +4513,6 @@ func (a *ServerWithRoles) ListOIDCConnectors(ctx context.Context, limit int, sta
+@@ -5428,13 +5407,6 @@ func (a *ServerWithRoles) ListOIDCConnectors(ctx context.Context, limit int, sta
  }
-
+ 
  func (a *ServerWithRoles) CreateOIDCAuthRequest(ctx context.Context, req types.OIDCAuthRequest) (*types.OIDCAuthRequest, error) {
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -59,24 +59,24 @@ index 58872c11ce..637c670d1b 100644
  		return nil, trace.Wrap(err)
  	}
 diff --git a/lib/auth/oidc.go b/lib/auth/oidc.go
-index 00557fddd5..0bb6e0d031 100644
+index 00557fdd..0bb6e0d0 100644
 --- a/lib/auth/oidc.go
 +++ b/lib/auth/oidc.go
 @@ -37,7 +37,7 @@ type OIDCService interface {
  	ValidateOIDCAuthCallback(ctx context.Context, q url.Values) (*authclient.OIDCAuthResponse, error)
  }
-
+ 
 -var errOIDCNotImplemented = &trace.AccessDeniedError{Message: "OIDC is only available in enterprise subscriptions"}
 +var errOIDCNotImplemented = &trace.AccessDeniedError{Message: "OIDC authentication service is not initialized"}
-
+ 
  // UpsertOIDCConnector creates or updates an OIDC connector.
  func (a *Server) UpsertOIDCConnector(ctx context.Context, connector types.OIDCConnector) (types.OIDCConnector, error) {
 diff --git a/lib/auth/oidc_service.go b/lib/auth/oidc_service.go
 new file mode 100644
-index 0000000000..5395853d0d
+index 00000000..a5d600c1
 --- /dev/null
 +++ b/lib/auth/oidc_service.go
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,618 @@
 +// Copyright 2025 Danny Sauer and contributors
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -98,6 +98,7 @@ index 0000000000..5395853d0d
 +	"fmt"
 +	"log/slog"
 +	"net/url"
++	"strconv"
 +	"time"
 +
 +	"github.com/gravitational/trace"
@@ -193,8 +194,7 @@ index 0000000000..5395853d0d
 +
 +	req.RedirectURL = rp.AuthURL(req.StateToken, provider, authURLOpts...)
 +
-+	s.authServer.logger.DebugContext(ctx, "Creating OIDC auth request",
-+		"connector", req.ConnectorID, "redirect_url", req.RedirectURL)
++	s.authServer.logger.DebugContext(ctx, "Creating OIDC auth request", "connector", req.ConnectorID)
 +
 +	if err := s.authServer.Services.CreateOIDCAuthRequest(ctx, req, defaults.OIDCAuthRequestTTL); err != nil {
 +		return nil, trace.Wrap(err)
@@ -293,6 +293,10 @@ index 0000000000..5395853d0d
 +		return nil, trace.Wrap(err)
 +	}
 +
++	if len(userState.GetRoles()) == 0 {
++		return nil, trace.AccessDenied("OIDC user has no Teleport-assigned roles.")
++	}
++
 +	if req.SSOTestFlow {
 +		return &authclient.OIDCAuthResponse{
 +			Username: params.Username,
@@ -310,7 +314,23 @@ index 0000000000..5395853d0d
 +		}, nil
 +	}
 +
-+	return s.makeOIDCAuthResponse(ctx, req, userState, tokens.IDTokenClaims.Subject, params.SessionTTL)
++	// Login hooks can grant extra roles (e.g. through access lists), so cap the
++	// session TTL with the roles the user actually ends up with.
++	sessionRoles, err := services.FetchRoles(userState.GetRoles(), s.authServer, userState.GetTraits())
++	if err != nil {
++		return nil, trace.Wrap(err)
++	}
++	sessionTTL := utils.MinTTL(sessionRoles.AdjustSessionTTL(apidefaults.MaxCertDuration), params.SessionTTL)
++
++	resp, err := s.makeOIDCAuthResponse(ctx, req, userState, tokens.IDTokenClaims.Subject, sessionTTL)
++	if err != nil {
++		if IsWrappedWebSessionCreationError(err) {
++			logger.WarnContext(ctx, "Failed to create web session", "error", err)
++			return nil, trace.Wrap(ErrWebSessionCreationFailed)
++		}
++		return nil, trace.Wrap(err)
++	}
++	return resp, nil
 +}
 +
 +func (s *ossOIDCService) newRelyingParty(ctx context.Context, connector types.OIDCConnector, redirectURL string) (rp.RelyingParty, error) {
@@ -357,6 +377,11 @@ index 0000000000..5395853d0d
 +	if userInfo.Email != "" {
 +		claims["email"] = []string{userInfo.Email}
 +	}
++	// zitadel decodes email_verified into a typed field rather than the
++	// generic Claims map, so copy it across for validateOIDCEmailClaims.
++	if userInfo.Email != "" {
++		claims["email_verified"] = []string{strconv.FormatBool(bool(userInfo.EmailVerified))}
++	}
 +	if userInfo.Name != "" {
 +		claims["name"] = []string{userInfo.Name}
 +	}
@@ -376,6 +401,11 @@ index 0000000000..5395853d0d
 +	}
 +	if idClaims.Email != "" {
 +		claims["email"] = []string{idClaims.Email}
++	}
++	// zitadel decodes email_verified into a typed field rather than the
++	// generic Claims map, so copy it across for validateOIDCEmailClaims.
++	if idClaims.Email != "" {
++		claims["email_verified"] = []string{strconv.FormatBool(bool(idClaims.EmailVerified))}
 +	}
 +	if idClaims.Name != "" {
 +		claims["name"] = []string{idClaims.Name}
@@ -618,6 +648,7 @@ index 0000000000..5395853d0d
 +			KubernetesCluster:       req.KubernetesCluster,
 +			LoginIP:                 req.ClientLoginIP,
 +			Scope:                   req.Scope,
++			EncryptionPublicKey:     req.EncryptionPublicKey,
 +		})
 +		if err != nil {
 +			return nil, trace.Wrap(err, "Failed to create session certificate.")
@@ -632,8 +663,8 @@ index 0000000000..5395853d0d
 +		auth.TLSCert = tlsCert
 +
 +		authority, err := s.authServer.GetCertAuthority(ctx, types.CertAuthID{
-+			Type:       types.HostCA,
-+			DomainName: clusterName.GetClusterName(),
++			Type:        types.HostCA,
++			ClusterName: clusterName.GetClusterName(),
 +		}, false)
 +		if err != nil {
 +			return nil, trace.Wrap(err, "Failed to obtain cluster's host CA.")
@@ -666,10 +697,10 @@ index 0000000000..5395853d0d
 +}
 diff --git a/lib/auth/oidc_service_test.go b/lib/auth/oidc_service_test.go
 new file mode 100644
-index 0000000000..03327c708e
+index 00000000..e9c2a909
 --- /dev/null
 +++ b/lib/auth/oidc_service_test.go
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,265 @@
 +// Copyright 2025 Danny Sauer and contributors
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -689,6 +720,7 @@ index 0000000000..03327c708e
 +import (
 +	"testing"
 +
++	"github.com/gravitational/trace"
 +	"github.com/stretchr/testify/assert"
 +	"github.com/stretchr/testify/require"
 +	"github.com/zitadel/oidc/v3/pkg/oidc"
@@ -883,42 +915,78 @@ index 0000000000..03327c708e
 +	require.NoError(t, err)
 +	return conn
 +}
-diff --git a/lib/auth/sso_mfa.go b/lib/auth/sso_mfa.go
-index 57483000cf..f1b52c0a7f 100644
---- a/lib/auth/sso_mfa.go
-+++ b/lib/auth/sso_mfa.go
-@@ -132,6 +132,10 @@ func (a *Server) verifySSOMFASession(ctx context.Context, username, sessionID, t
- 	}
-
- 	// Verify the token matches.
-+	if mfaSess.Token == "" || token == "" {
-+		return nil, trace.AccessDenied("invalid SSO MFA challenge response")
++
++func TestClaimsFromIDTokenEmailVerified(t *testing.T) {
++	svc := &ossOIDCService{}
++
++	idClaims := &oidc.IDTokenClaims{TokenClaims: oidc.TokenClaims{Subject: "sub"}}
++	idClaims.Email = "alice@example.com"
++	assert.Equal(t, []string{"false"}, svc.claimsFromIDToken(idClaims)["email_verified"])
++
++	idClaims.EmailVerified = true
++	assert.Equal(t, []string{"true"}, svc.claimsFromIDToken(idClaims)["email_verified"])
++
++	idClaims.Email = ""
++	assert.NotContains(t, svc.claimsFromIDToken(idClaims), "email_verified")
++}
++
++func TestValidateOIDCEmailClaims(t *testing.T) {
++	newConnector := func(allowUnverified bool) types.OIDCConnector {
++		conn, err := types.NewOIDCConnector("test", types.OIDCConnectorSpecV3{
++			ClientID:             "client",
++			ClientSecret:         "secret",
++			ClaimsToRoles:        []types.ClaimMapping{{Claim: "groups", Value: "admin", Roles: []string{"access"}}},
++			RedirectURLs:         []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
++			AllowUnverifiedEmail: allowUnverified,
++		})
++		require.NoError(t, err)
++		return conn
 +	}
 +
- 	if subtle.ConstantTimeCompare([]byte(mfaSess.Token), []byte(token)) == 0 {
- 		return nil, trace.AccessDenied("invalid SSO MFA challenge response")
- 	}
++	tests := []struct {
++		name            string
++		allowUnverified bool
++		claims          map[string][]string
++		wantErr         bool
++	}{
++		{name: "no email", claims: map[string][]string{"sub": {"x"}}},
++		{name: "verified email", claims: map[string][]string{"email": {"a@b.c"}, "email_verified": {"true"}}},
++		{name: "unverified email", claims: map[string][]string{"email": {"a@b.c"}, "email_verified": {"false"}}, wantErr: true},
++		{name: "missing email_verified", claims: map[string][]string{"email": {"a@b.c"}}, wantErr: true},
++		{name: "unverified allowed", allowUnverified: true, claims: map[string][]string{"email": {"a@b.c"}, "email_verified": {"false"}}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := validateOIDCEmailClaims(newConnector(tt.allowUnverified), tt.claims)
++			if tt.wantErr {
++				require.True(t, trace.IsAccessDenied(err), "expected AccessDenied, got %v", err)
++				return
++			}
++			require.NoError(t, err)
++		})
++	}
++}
 diff --git a/lib/service/service.go b/lib/service/service.go
-index 9452e055dd..0531ee3900 100644
+index 7fbf908a..d1f65f84 100644
 --- a/lib/service/service.go
 +++ b/lib/service/service.go
-@@ -2543,6 +2543,8 @@ func (process *TeleportProcess) initAuthService() error {
+@@ -2689,6 +2689,8 @@ func (process *TeleportProcess) initAuthService() error {
  	}
  	authServer.SetLockWatcher(lockWatcher)
-
+ 
 +	authServer.SetOIDCService(auth.NewOSSOIDCService(authServer))
 +
  	if externalAuditStorage.IsUsed() {
  		externalAuditStorage.SetGenerateOIDCTokenFn(authServer.GenerateExternalAuditStorageOIDCToken)
  	}
 diff --git a/lib/web/apiserver.go b/lib/web/apiserver.go
-index 0d447cd0e1..8bdf7e5160 100644
+index d8e382d3..78b26a2c 100644
 --- a/lib/web/apiserver.go
 +++ b/lib/web/apiserver.go
-@@ -981,6 +981,11 @@ func (h *Handler) bindDefaultEndpoints() {
- 	h.GET("/webapi/github/callback", h.WithMetaRedirect(h.githubCallback))
- 	h.POST("/webapi/github/login/console", h.WithLimiter(h.githubLoginConsole))
-
+@@ -1136,6 +1136,11 @@ func (h *Handler) bindDefaultEndpoints() {
+ 	// GitHub oauth callback for integrations/authenciated users.
+ 	h.POST("/webapi/github/integration/callback", h.WithAuth(h.githubIntegrationCallback))
+ 
 +	// OIDC connector handlers
 +	h.GET("/webapi/oidc/login/web", h.WithRedirect(h.oidcLoginWeb))
 +	h.GET("/webapi/oidc/callback", h.WithMetaRedirect(h.oidcCallback))
@@ -927,10 +995,10 @@ index 0d447cd0e1..8bdf7e5160 100644
  	// MFA public endpoints.
  	h.POST("/webapi/sites/:site/mfa/required", h.WithClusterAuth(h.isMFARequired))
  	h.POST("/webapi/mfa/login/begin", h.WithLimiter(h.mfaLoginBegin))
-@@ -2517,6 +2522,157 @@ func (h *Handler) githubCallback(w http.ResponseWriter, r *http.Request, p httpr
+@@ -2757,6 +2762,163 @@ func (h *Handler) githubCallback(w http.ResponseWriter, r *http.Request, p httpr
  	return redirectURL.String()
  }
-
+ 
 +func (h *Handler) oidcLoginWeb(w http.ResponseWriter, r *http.Request, p httprouter.Params) string {
 +	logger := h.logger.With("auth", "oidc")
 +	logger.DebugContext(r.Context(), "Web login start")
@@ -954,6 +1022,7 @@ index 0d447cd0e1..8bdf7e5160 100644
 +		ClientRedirectURL: req.ClientRedirectURL,
 +		ClientLoginIP:     remoteAddr,
 +		ClientUserAgent:   r.UserAgent(),
++		Scope:             req.Scope,
 +	})
 +	if err != nil {
 +		logger.ErrorContext(r.Context(), "Error creating auth request", "error", err)
@@ -997,6 +1066,7 @@ index 0d447cd0e1..8bdf7e5160 100644
 +		KubernetesCluster:       req.KubernetesCluster,
 +		ClientLoginIP:           remoteAddr,
 +		Scope:                   req.Scope,
++		EncryptionPublicKey:     req.EncryptionPublicKey,
 +	})
 +	if err != nil {
 +		logger.ErrorContext(r.Context(), "Failed to create OIDC auth request", "error", err)
@@ -1013,7 +1083,8 @@ index 0d447cd0e1..8bdf7e5160 100644
 +
 +func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request, p httprouter.Params) string {
 +	logger := h.logger.With("auth", "oidc")
-+	logger.DebugContext(r.Context(), "Callback start", "query", r.URL.Query())
++	// Do not log the query: it carries the authorization code.
++	logger.DebugContext(r.Context(), "Callback start")
 +
 +	response, err := h.cfg.ProxyClient.ValidateOIDCAuthCallback(r.Context(), r.URL.Query())
 +	if err != nil {
@@ -1025,6 +1096,9 @@ index 0d447cd0e1..8bdf7e5160 100644
 +					return redURL.String()
 +				}
 +			}
++		}
++		if errors.Is(err, auth.ErrWebSessionCreationFailed) {
++			return sso.LoginFailedUnavailableRedirectURL
 +		}
 +
 +		return sso.LoginFailedBadCallbackRedirectURL
