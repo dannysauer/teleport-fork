@@ -3,9 +3,34 @@
 
 name: Helm artifact tests
 
+# Tests an image and its Helm charts. sync-registry.yml calls this before it
+# publishes anything, passing the OBS image by digest and freshly packaged
+# charts. Run it by hand with no inputs to re-test what ghcr.io serves now.
 on:
   workflow_dispatch:
+    inputs:
+      image:
+        description: Image to test; defaults to ghcr.io/<owner>/teleport:latest
+        required: false
+        type: string
+      version:
+        description: Expected Teleport version; defaults to the image's version label
+        required: false
+        type: string
   workflow_call:
+    inputs:
+      image:
+        description: Image to test, preferably pinned by digest
+        required: false
+        type: string
+      version:
+        description: Expected Teleport version; defaults to the image's version label
+        required: false
+        type: string
+      charts-artifact:
+        description: Artifact with packaged charts; when empty, charts are pulled from ghcr.io
+        required: false
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,6 +44,7 @@ env:
   GHCR_OWNER: ${{ github.repository_owner }}
   IMAGE_NAME: teleport
   KUBECONFORM_VERSION: v0.7.0
+  CHARTS_DIR: chart-artifacts
 
 jobs:
   published-artifacts:
@@ -34,7 +60,7 @@ jobs:
           sudo apt-get install -y jq skopeo
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
       - name: Log in to ghcr.io
         run: |
@@ -43,15 +69,22 @@ jobs:
           echo "${{ github.token }}" | \
             helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Inspect published image
+      - name: Inspect image
         id: image
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+          EXPECTED_VERSION: ${{ inputs.version }}
         run: |
-          IMAGE="ghcr.io/${GHCR_OWNER}/${IMAGE_NAME}:latest"
+          IMAGE="${INPUT_IMAGE:-ghcr.io/${GHCR_OWNER}/${IMAGE_NAME}:latest}"
           INFO="$(skopeo inspect "docker://${IMAGE}")"
           VERSION="$(jq -r '.Labels["org.opencontainers.image.version"] // empty' <<<"${INFO}")"
 
           if [ -z "${VERSION}" ]; then
             echo "Image is missing org.opencontainers.image.version" >&2
+            exit 1
+          fi
+          if [ -n "${EXPECTED_VERSION}" ] && [ "${VERSION}" != "${EXPECTED_VERSION}" ]; then
+            echo "Image version ${VERSION} does not match expected ${EXPECTED_VERSION}" >&2
             exit 1
           fi
           if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$'; then
@@ -79,29 +112,49 @@ jobs:
           docker run --rm --entrypoint /usr/bin/teleport "${IMAGE}" version | tee /tmp/teleport-version.txt
           grep -F "Teleport v${VERSION}" /tmp/teleport-version.txt
 
+      - name: Download packaged charts
+        if: inputs.charts-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.charts-artifact }}
+          path: ${{ env.CHARTS_DIR }}
+
       - name: Pull published charts
+        if: inputs.charts-artifact == ''
         env:
           VERSION: ${{ steps.image.outputs.version }}
         run: |
-          mkdir -p chart-artifacts
-          cd chart-artifacts
-
-          for chart in \
-            teleport-cluster \
-            teleport-kube-agent \
-            tbot \
-            teleport-relay \
-            teleport-plugin-event-handler; do
+          mkdir -p "${CHARTS_DIR}"
+          cd "${CHARTS_DIR}"
+          for chart in teleport-cluster teleport-kube-agent tbot teleport-relay teleport-plugin-event-handler; do
             helm pull "oci://ghcr.io/${GHCR_OWNER}/charts/${chart}" --version "${VERSION}"
           done
+
+      - name: Check chart set
+        env:
+          VERSION: ${{ steps.image.outputs.version }}
+        run: |
+          for chart in teleport-cluster teleport-kube-agent tbot teleport-relay teleport-plugin-event-handler; do
+            test -f "${CHARTS_DIR}/${chart}-${VERSION}.tgz" || {
+              echo "Missing chart ${chart}-${VERSION}.tgz" >&2
+              exit 1
+            }
+          done
+
+      - name: Share charts with the kind job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: charts-under-test
+          path: ${{ env.CHARTS_DIR }}
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Render Teleport charts
         env:
           VERSION: ${{ steps.image.outputs.version }}
         run: |
           helm template teleport-test \
-            "oci://ghcr.io/${GHCR_OWNER}/charts/teleport-cluster" \
-            --version "${VERSION}" \
+            "${CHARTS_DIR}/teleport-cluster-${VERSION}.tgz" \
             --namespace teleport-test \
             --hide-notes \
             --set clusterName=teleport-test.local \
@@ -109,8 +162,7 @@ jobs:
             > teleport-cluster-rendered.yaml
 
           helm template teleport-agent-test \
-            "oci://ghcr.io/${GHCR_OWNER}/charts/teleport-kube-agent" \
-            --version "${VERSION}" \
+            "${CHARTS_DIR}/teleport-kube-agent-${VERSION}.tgz" \
             --namespace teleport-agent-test \
             --hide-notes \
             --set proxyAddr=teleport-test.local:443 \
@@ -188,30 +240,37 @@ jobs:
       AGENT_RELEASE: teleport-agent-test
     steps:
       - name: Create kind cluster
-        uses: helm/kind-action@v1.14.0
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: teleport-chart
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
-      - name: Log in to ghcr.io
-        run: |
-          echo "${{ github.token }}" | \
-            docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          echo "${{ github.token }}" | \
-            helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Install skopeo
+        run: sudo apt-get install -y skopeo
 
-      - name: Load published image into kind
+      - name: Download charts under test
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: charts-under-test
+          path: ${{ env.CHARTS_DIR }}
+
+      - name: Load image under test into kind
         run: |
-          docker pull "${IMAGE}"
-          kind load docker-image "${IMAGE}" --name teleport-chart
+          # The charts reference ghcr.io/<owner>/teleport:<version>. Tag the
+          # image under test with that name so kind uses it instead of pulling
+          # whatever ghcr.io currently serves.
+          # skopeo writes a single-arch archive under that name, which avoids
+          # docker save problems with multi-arch images pulled by digest.
+          CHART_IMAGE="ghcr.io/${GHCR_OWNER}/${IMAGE_NAME}:${VERSION}"
+          skopeo copy "docker://${IMAGE}" "docker-archive:${RUNNER_TEMP}/image.tar:${CHART_IMAGE}"
+          kind load image-archive "${RUNNER_TEMP}/image.tar" --name teleport-chart
 
       - name: Install Teleport cluster chart
         run: |
           helm install "${RELEASE}" \
-            "oci://ghcr.io/${GHCR_OWNER}/charts/teleport-cluster" \
-            --version "${VERSION}" \
+            "${CHARTS_DIR}/teleport-cluster-${VERSION}.tgz" \
             --namespace "${NAMESPACE}" \
             --create-namespace \
             --wait \
@@ -222,8 +281,7 @@ jobs:
             --set service.type=ClusterIP \
             --set persistence.enabled=false \
             --set podSecurityPolicy.enabled=false \
-            --set teleport-operator.enabled=false \
-            --set teleport-operator.installCRDs=never
+            --set imagePullPolicy=IfNotPresent
 
       - name: Verify rollouts
         run: |
@@ -273,8 +331,7 @@ jobs:
           TOKEN: ${{ steps.kube-token.outputs.token }}
         run: |
           helm install "${AGENT_RELEASE}" \
-            "oci://ghcr.io/${GHCR_OWNER}/charts/teleport-kube-agent" \
-            --version "${VERSION}" \
+            "${CHARTS_DIR}/teleport-kube-agent-${VERSION}.tgz" \
             --namespace "${AGENT_NAMESPACE}" \
             --create-namespace \
             --wait \
@@ -283,7 +340,8 @@ jobs:
             --set authToken="${TOKEN}" \
             --set kubeClusterName=kind-agent-e2e \
             --set insecureSkipProxyTLSVerify=true \
-            --set storage.enabled=false
+            --set storage.enabled=false \
+            --set imagePullPolicy=IfNotPresent
 
       - name: Verify kube-agent rollout
         run: |

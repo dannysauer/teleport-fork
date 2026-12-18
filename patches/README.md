@@ -48,3 +48,7 @@ git -C /tmp/teleport-rebase diff vNEW_TAG > patches/0001-describe-the-change.pat
 ```
 
 Then commit the updated patches to the `autobuild` branch.
+
+You'll usually find out a rebase is needed from `test-patches.yml`. Besides
+running on patch changes, it runs daily against the newest stable upstream tag,
+so a release that breaks a patch fails there before it fails a build.

@@ -46,8 +46,22 @@ docker pull registry.opensuse.org/home/dannysauer/teleport/container/dannysauer/
 
 ### Helm charts
 
-Helm chart publishing is handled by `.github/workflows/sync-registry.yml` when
-the OBS image is mirrored to ghcr.io.
+Images and charts are mirrored to ghcr.io. Replace `<version>` with a published
+Teleport release, such as `19.0.2`:
+
+```bash
+docker pull ghcr.io/dannysauer/teleport:latest
+helm install teleport oci://ghcr.io/dannysauer/charts/teleport-cluster \
+  --version <version> --set clusterName=teleport.example.com
+```
+
+`.github/workflows/sync-registry.yml` copies the OBS image to ghcr.io and
+publishes the Helm charts, which point at that image. It tests first. The
+workflow pins the OBS image by digest, packages the charts, and runs both through
+`helm-artifact-tests.yml`, including an install on a kind cluster. If any check
+fails, nothing is published and ghcr.io keeps serving the previous release. When
+OBS rebuilds a version it already published, the version tag moves to the new
+build after the same tests.
 
 ## Branch layout
 
