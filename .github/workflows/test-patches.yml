@@ -86,4 +86,4 @@ jobs:
       - name: Run unit tests
         working-directory: upstream
         run: |
-          go test -v -count=1 -run 'TestClaimValue|TestExtractUsername|TestClaimsFromIDToken' ./lib/auth/
+          go test -v -count=1 -run 'TestClaim|TestExtractOIDCUsername|TestValidateOIDCEmailClaims|TestOIDC|TestIDTokenVerifierOpts|TestCheckOSSOIDCConnector|TestSanitizeIdPText|TestPOSIXLoginSeeding' ./lib/auth/

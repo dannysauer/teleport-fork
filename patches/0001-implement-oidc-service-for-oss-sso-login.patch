@@ -1,12 +1,12 @@
 diff --git a/lib/auth/auth_with_roles.go b/lib/auth/auth_with_roles.go
-index 58872c11ce..637c670d1b 100644
+index 104bdba7..eacc7310 100644
 --- a/lib/auth/auth_with_roles.go
 +++ b/lib/auth/auth_with_roles.go
-@@ -4431,13 +4431,6 @@ func (a *ServerWithRoles) UpsertOIDCConnector(ctx context.Context, connector typ
+@@ -5313,13 +5313,6 @@ func (a *ServerWithRoles) UpsertOIDCConnector(ctx context.Context, connector typ
  	if err := a.authConnectorAction(types.KindOIDC, types.VerbUpdate); err != nil {
  		return nil, trace.Wrap(err)
  	}
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -16,11 +16,11 @@ index 58872c11ce..637c670d1b 100644
  	// Support reused MFA for bulk tctl create requests.
  	if err := a.context.AuthorizeAdminActionAllowReusedMFA(); err != nil {
  		return nil, trace.Wrap(err)
-@@ -4452,13 +4445,6 @@ func (a *ServerWithRoles) UpdateOIDCConnector(ctx context.Context, connector typ
+@@ -5334,13 +5327,6 @@ func (a *ServerWithRoles) UpdateOIDCConnector(ctx context.Context, connector typ
  	if err := a.authConnectorAction(types.KindOIDC, types.VerbUpdate); err != nil {
  		return nil, trace.Wrap(err)
  	}
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -30,11 +30,11 @@ index 58872c11ce..637c670d1b 100644
  	if err := a.context.AuthorizeAdminActionAllowReusedMFA(); err != nil {
  		return nil, trace.Wrap(err)
  	}
-@@ -4472,13 +4458,6 @@ func (a *ServerWithRoles) CreateOIDCConnector(ctx context.Context, connector typ
+@@ -5354,13 +5340,6 @@ func (a *ServerWithRoles) CreateOIDCConnector(ctx context.Context, connector typ
  	if err := a.authConnectorAction(types.KindOIDC, types.VerbCreate); err != nil {
  		return nil, trace.Wrap(err)
  	}
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -44,11 +44,11 @@ index 58872c11ce..637c670d1b 100644
  	// Support reused MFA for bulk tctl create requests.
  	if err := a.context.AuthorizeAdminActionAllowReusedMFA(); err != nil {
  		return nil, trace.Wrap(err)
-@@ -4534,13 +4513,6 @@ func (a *ServerWithRoles) ListOIDCConnectors(ctx context.Context, limit int, sta
+@@ -5428,13 +5407,6 @@ func (a *ServerWithRoles) ListOIDCConnectors(ctx context.Context, limit int, sta
  }
 
  func (a *ServerWithRoles) CreateOIDCAuthRequest(ctx context.Context, req types.OIDCAuthRequest) (*types.OIDCAuthRequest, error) {
--	if !modules.GetModules().Features().GetEntitlement(entitlements.OIDC).Enabled {
+-	if !a.authServer.modules.Features().GetEntitlement(entitlements.OIDC).Enabled {
 -		// TODO(zmb3): ideally we would wrap ErrRequiresEnterprise here, but
 -		// we can't currently propagate wrapped errors across the gRPC boundary,
 -		// and we want tctl to display a clean user-facing message in this case
@@ -59,10 +59,10 @@ index 58872c11ce..637c670d1b 100644
  		return nil, trace.Wrap(err)
  	}
 diff --git a/lib/auth/oidc.go b/lib/auth/oidc.go
-index 00557fddd5..0bb6e0d031 100644
+index 00557fdd..58bcb4aa 100644
 --- a/lib/auth/oidc.go
 +++ b/lib/auth/oidc.go
-@@ -37,7 +37,7 @@ type OIDCService interface {
+@@ -37,10 +37,13 @@ type OIDCService interface {
  	ValidateOIDCAuthCallback(ctx context.Context, q url.Values) (*authclient.OIDCAuthResponse, error)
  }
 
@@ -71,12 +71,38 @@ index 00557fddd5..0bb6e0d031 100644
 
  // UpsertOIDCConnector creates or updates an OIDC connector.
  func (a *Server) UpsertOIDCConnector(ctx context.Context, connector types.OIDCConnector) (types.OIDCConnector, error) {
++	if err := checkOSSOIDCConnector(connector); err != nil {
++		return nil, trace.Wrap(err)
++	}
+ 	upserted, err := a.Services.UpsertOIDCConnector(ctx, connector)
+ 	if err != nil {
+ 		return nil, trace.Wrap(err)
+@@ -63,6 +66,9 @@ func (a *Server) UpsertOIDCConnector(ctx context.Context, connector types.OIDCCo
+
+ // UpdateOIDCConnector updates an existing OIDC connector.
+ func (a *Server) UpdateOIDCConnector(ctx context.Context, connector types.OIDCConnector) (types.OIDCConnector, error) {
++	if err := checkOSSOIDCConnector(connector); err != nil {
++		return nil, trace.Wrap(err)
++	}
+ 	updated, err := a.Services.UpdateOIDCConnector(ctx, connector)
+ 	if err != nil {
+ 		return nil, trace.Wrap(err)
+@@ -85,6 +91,9 @@ func (a *Server) UpdateOIDCConnector(ctx context.Context, connector types.OIDCCo
+
+ // CreateOIDCConnector creates a new OIDC connector.
+ func (a *Server) CreateOIDCConnector(ctx context.Context, connector types.OIDCConnector) (types.OIDCConnector, error) {
++	if err := checkOSSOIDCConnector(connector); err != nil {
++		return nil, trace.Wrap(err)
++	}
+ 	created, err := a.Services.CreateOIDCConnector(ctx, connector)
+ 	if err != nil {
+ 		return nil, trace.Wrap(err)
 diff --git a/lib/auth/oidc_service.go b/lib/auth/oidc_service.go
 new file mode 100644
-index 0000000000..5395853d0d
+index 00000000..679c0502
 --- /dev/null
 +++ b/lib/auth/oidc_service.go
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,829 @@
 +// Copyright 2025 Danny Sauer and contributors
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -95,10 +121,17 @@ index 0000000000..5395853d0d
 +
 +import (
 +	"context"
++	"crypto/sha256"
++	"encoding/hex"
 +	"fmt"
 +	"log/slog"
 +	"net/url"
++	"regexp"
++	"slices"
++	"strconv"
++	"strings"
 +	"time"
++	"unicode"
 +
 +	"github.com/gravitational/trace"
 +	"github.com/zitadel/oidc/v3/pkg/client/rp"
@@ -123,6 +156,9 @@ index 0000000000..5395853d0d
 +
 +var _ OIDCService = (*ossOIDCService)(nil)
 +
++// ErrOIDCNoRoles is returned when an OIDC login leaves the user with no roles.
++var ErrOIDCNoRoles = trace.AccessDenied("OIDC user has no Teleport-assigned roles.")
++
 +type ossOIDCService struct {
 +	authServer *Server
 +}
@@ -137,8 +173,11 @@ index 0000000000..5395853d0d
 +		return nil, trace.BadParameter("OIDC SSO MFA is not supported in OSS builds")
 +	}
 +
-+	connector, err := s.authServer.GetOIDCConnector(ctx, req.ConnectorID, true)
++	connector, err := s.getConnectorForRequest(ctx, &req)
 +	if err != nil {
++		return nil, trace.Wrap(err)
++	}
++	if err := checkOSSOIDCConnector(connector); err != nil {
 +		return nil, trace.Wrap(err)
 +	}
 +
@@ -167,39 +206,49 @@ index 0000000000..5395853d0d
 +		return nil, trace.Wrap(err)
 +	}
 +
-+	authURLOpts := []rp.AuthURLOpt{}
++	req.RedirectURL, req.PkceVerifier, err = buildOIDCAuthURL(provider, connector, req.StateToken, req.LoginHint)
++	if err != nil {
++		return nil, trace.Wrap(err)
++	}
++
++	s.authServer.logger.DebugContext(ctx, "Creating OIDC auth request", "connector", req.ConnectorID)
++
++	if err := s.authServer.Services.CreateOIDCAuthRequest(ctx, req, defaults.OIDCAuthRequestTTL); err != nil {
++		return nil, trace.Wrap(err)
++	}
++	return &req, nil
++}
++
++// buildOIDCAuthURL returns the provider authorization URL for a new request and
++// the PKCE verifier to store with it (empty when PKCE is disabled).
++func buildOIDCAuthURL(provider rp.RelyingParty, connector types.OIDCConnector, stateToken, loginHint string) (authURL, pkceVerifier string, err error) {
++	authURLOpts := []rp.AuthURLOpt{
++		rp.AuthURLOpt(rp.WithURLParam("nonce", oidcNonce(stateToken))),
++	}
++	if maxAge, ok := connector.GetMaxAge(); ok {
++		authURLOpts = append(authURLOpts, rp.AuthURLOpt(rp.WithURLParam("max_age", strconv.FormatInt(int64(maxAge/time.Second), 10))))
++	}
 +	if prompt := connector.GetPrompt(); prompt != "" {
 +		authURLOpts = append(authURLOpts, rp.WithPrompt(prompt))
 +	}
 +	if acr := connector.GetACR(); acr != "" {
 +		authURLOpts = append(authURLOpts, rp.AuthURLOpt(rp.WithURLParam("acr_values", acr)))
 +	}
-+	if req.LoginHint != "" {
-+		authURLOpts = append(authURLOpts, rp.AuthURLOpt(rp.WithURLParam("login_hint", req.LoginHint)))
++	if loginHint != "" {
++		authURLOpts = append(authURLOpts, rp.AuthURLOpt(rp.WithURLParam("login_hint", loginHint)))
 +	}
 +
-+	if connector.IsPKCEEnabled() {
-+		verifier, err := utils.CryptoRandomHex(32)
++	// PKCE is on unless the connector explicitly disables it; providers that do
++	// not support it ignore the extra parameters.
++	if connector.GetPKCEMode() != constants.OIDCPKCEModeDisabled {
++		pkceVerifier, err = utils.CryptoRandomHex(32)
 +		if err != nil {
-+			return nil, trace.Wrap(err)
++			return "", "", trace.Wrap(err)
 +		}
-+		req.PkceVerifier = verifier
-+		challenge := oidc.NewSHACodeChallenge(verifier)
-+		authURLOpts = append(authURLOpts,
-+			rp.WithCodeChallenge(challenge),
-+			rp.AuthURLOpt(rp.WithURLParam("code_challenge_method", string(oidc.CodeChallengeMethodS256))),
-+		)
++		authURLOpts = append(authURLOpts, rp.WithCodeChallenge(oidc.NewSHACodeChallenge(pkceVerifier)))
 +	}
 +
-+	req.RedirectURL = rp.AuthURL(req.StateToken, provider, authURLOpts...)
-+
-+	s.authServer.logger.DebugContext(ctx, "Creating OIDC auth request",
-+		"connector", req.ConnectorID, "redirect_url", req.RedirectURL)
-+
-+	if err := s.authServer.Services.CreateOIDCAuthRequest(ctx, req, defaults.OIDCAuthRequestTTL); err != nil {
-+		return nil, trace.Wrap(err)
-+	}
-+	return &req, nil
++	return rp.AuthURL(stateToken, provider, authURLOpts...), pkceVerifier, nil
 +}
 +
 +func (s *ossOIDCService) CreateOIDCAuthRequestForMFA(ctx context.Context, req types.OIDCAuthRequest) (*types.OIDCAuthRequest, error) {
@@ -208,47 +257,114 @@ index 0000000000..5395853d0d
 +
 +func (s *ossOIDCService) ValidateOIDCAuthCallback(ctx context.Context, q url.Values) (*authclient.OIDCAuthResponse, error) {
 +	logger := s.authServer.logger.With(teleport.ComponentKey, "oidc")
++	diagCtx := NewSSODiagContext(types.KindOIDC, s.authServer)
++	event := &apievents.UserLogin{
++		Metadata: apievents.Metadata{
++			Type: events.UserLoginEvent,
++		},
++		Method:             events.LoginMethodOIDC,
++		ConnectionMetadata: authz.ConnectionMetadata(ctx),
++	}
 +
++	auth, err := s.validateOIDCAuthCallback(ctx, diagCtx, q, logger)
++	diagCtx.Info.Error = trace.UserMessage(err)
++	event.AppliedLoginRules = diagCtx.Info.AppliedLoginRules
++	diagCtx.WriteToBackend(ctx)
++
++	if diagCtx.Info.OIDCClaims != nil {
++		if attributes, encErr := apievents.EncodeMap(diagCtx.Info.OIDCClaims); encErr != nil {
++			logger.DebugContext(ctx, "Failed to encode identity attributes", "error", encErr)
++		} else {
++			event.IdentityAttributes = attributes
++		}
++	}
++
++	if err != nil {
++		event.Code = events.UserSSOLoginFailureCode
++		if diagCtx.Info.TestFlow {
++			event.Code = events.UserSSOTestFlowLoginFailureCode
++		}
++		event.Status.Success = false
++		event.Status.Error = trace.Unwrap(err).Error()
++		event.Status.UserMessage = err.Error()
++		if emitErr := s.authServer.emitter.EmitAuditEvent(ctx, event); emitErr != nil {
++			logger.WarnContext(ctx, "Failed to emit OIDC login failed event", "error", emitErr)
++		}
++		if IsWrappedWebSessionCreationError(err) {
++			logger.WarnContext(ctx, "Failed to create web session", "error", err)
++			return nil, trace.Wrap(ErrWebSessionCreationFailed)
++		}
++		return nil, trace.Wrap(err)
++	}
++
++	event.Code = events.UserSSOLoginCode
++	if diagCtx.Info.TestFlow {
++		event.Code = events.UserSSOTestFlowLoginCode
++	}
++	event.Status.Success = true
++	event.User = auth.Username
++	if emitErr := s.authServer.emitter.EmitAuditEvent(ctx, event); emitErr != nil {
++		logger.WarnContext(ctx, "Failed to emit OIDC login event", "error", emitErr)
++	}
++	return auth, nil
++}
++
++func (s *ossOIDCService) validateOIDCAuthCallback(ctx context.Context, diagCtx *SSODiagContext, q url.Values, logger *slog.Logger) (*authclient.OIDCAuthResponse, error) {
 +	if errParam := q.Get("error"); errParam != "" {
-+		errDesc := q.Get("error_description")
-+		oauthErr := trace.OAuth2("invalid_request", errParam, q)
++		// Look up the request so the failure is recorded against it.
++		if state := q.Get("state"); state != "" {
++			diagCtx.RequestID = state
++			if found, err := s.authServer.Services.GetOIDCAuthRequest(ctx, state); err == nil {
++				diagCtx.Info.TestFlow = found.SSOTestFlow
++			}
++		}
++		errDesc := sanitizeIdPText(q.Get("error_description"))
++		errParam = sanitizeIdPText(errParam)
++		oauthErr := trace.OAuth2("invalid_request", errParam, nil)
 +		return nil, trace.WithUserMessage(oauthErr, "OIDC provider returned error: %v [%v]", errDesc, errParam)
 +	}
 +
 +	code := q.Get("code")
 +	if code == "" {
-+		oauthErr := trace.OAuth2("invalid_request", "code query param must be set", q)
++		oauthErr := trace.OAuth2("invalid_request", "code query param must be set", nil)
 +		return nil, trace.WithUserMessage(oauthErr, "Invalid parameters received from OIDC provider.")
 +	}
 +
 +	stateToken := q.Get("state")
 +	if stateToken == "" {
-+		oauthErr := trace.OAuth2("invalid_request", "missing state query param", q)
++		oauthErr := trace.OAuth2("invalid_request", "missing state query param", nil)
 +		return nil, trace.WithUserMessage(oauthErr, "Invalid parameters received from OIDC provider.")
 +	}
++	diagCtx.RequestID = stateToken
 +
 +	req, err := s.authServer.Services.GetOIDCAuthRequest(ctx, stateToken)
 +	if err != nil {
 +		return nil, trace.Wrap(err, "Failed to get OIDC auth request.")
 +	}
++	diagCtx.Info.TestFlow = req.SSOTestFlow
 +
 +	connector, err := s.getConnectorForRequest(ctx, req)
 +	if err != nil {
 +		return nil, trace.Wrap(err)
 +	}
++	if err := checkOSSOIDCConnector(connector); err != nil {
++		return nil, trace.Wrap(err)
++	}
++	diagCtx.Info.OIDCClaimsToRoles = connector.GetClaimsToRoles()
++	diagCtx.Info.OIDCConnectorTraitMapping = connector.GetTraitMappings()
 +
 +	redirectURL, err := services.GetRedirectURL(connector, req.ProxyAddress)
 +	if err != nil {
 +		return nil, trace.Wrap(err)
 +	}
 +
-+	provider, err := s.newRelyingParty(ctx, connector, redirectURL)
++	provider, err := s.newRelyingParty(ctx, connector, redirectURL, idTokenVerifierOpts(connector, stateToken)...)
 +	if err != nil {
 +		return nil, trace.Wrap(err)
 +	}
 +
-+	codeExchangeOpts := []rp.CodeExchangeOpt{}
-+	if connector.IsPKCEEnabled() && req.PkceVerifier != "" {
++	var codeExchangeOpts []rp.CodeExchangeOpt
++	if req.PkceVerifier != "" {
 +		codeExchangeOpts = append(codeExchangeOpts, rp.WithCodeVerifier(req.PkceVerifier))
 +	}
 +
@@ -261,10 +377,16 @@ index 0000000000..5395853d0d
 +	if err != nil {
 +		return nil, trace.Wrap(err, "Failed to extract OIDC claims.")
 +	}
++	diagCtx.Info.OIDCClaims = claimsToOIDCClaims(claims)
++	diagCtx.Info.OIDCIdentity = &types.OIDCIdentity{
++		ID:        tokens.IDTokenClaims.Subject,
++		Email:     tokens.IDTokenClaims.Email,
++		ExpiresAt: tokens.IDTokenClaims.GetExpiration(),
++	}
 +
-+	username := s.extractUsername(connector, claims)
-+	if username == "" {
-+		return nil, trace.BadParameter("could not determine username from OIDC claims (username_claim=%q)", connector.GetUsernameClaim())
++	username, err := extractOIDCUsername(connector, claims)
++	if err != nil {
++		return nil, trace.Wrap(err)
 +	}
 +
 +	logger.DebugContext(ctx, "Retrieved OIDC claims",
@@ -274,14 +396,38 @@ index 0000000000..5395853d0d
 +		),
 +	)
 +
-+	params, err := s.calculateOIDCUser(ctx, connector, claims, username, req)
++	params, err := s.calculateOIDCUser(ctx, diagCtx, connector, claims, username, req)
 +	if err != nil {
 +		return nil, trace.Wrap(err, "Failed to calculate user attributes.")
++	}
++	diagCtx.Info.CreateUserParams = &types.CreateUserParams{
++		ConnectorName: params.ConnectorName,
++		Username:      params.Username,
++		KubeGroups:    params.KubeGroups,
++		KubeUsers:     params.KubeUsers,
++		Roles:         params.Roles,
++		Traits:        params.Traits,
++		SessionTTL:    types.Duration(params.SessionTTL),
 +	}
 +
 +	user, err := s.createOIDCUser(ctx, params, tokens.IDTokenClaims.Subject, req.SSOTestFlow)
 +	if err != nil {
 +		return nil, trace.Wrap(err, "Failed to create user from provided parameters.")
++	}
++
++	// The test flow does not store the user, so login hooks and the stored
++	// login state do not apply; report what a real login would map to.
++	if req.SSOTestFlow {
++		diagCtx.Info.Success = true
++		return &authclient.OIDCAuthResponse{
++			Username: params.Username,
++			Identity: types.ExternalIdentity{
++				ConnectorID: req.ConnectorID,
++				Username:    params.Username,
++				UserID:      tokens.IDTokenClaims.Subject,
++			},
++			Req: oidcAuthRequestFromProto(req),
++		}, nil
 +	}
 +
 +	if err := s.authServer.CallLoginHooks(ctx, user); err != nil {
@@ -293,34 +439,129 @@ index 0000000000..5395853d0d
 +		return nil, trace.Wrap(err)
 +	}
 +
-+	if req.SSOTestFlow {
-+		return &authclient.OIDCAuthResponse{
-+			Username: params.Username,
-+			Identity: types.ExternalIdentity{
-+				ConnectorID: req.ConnectorID,
-+				Username:    params.Username,
-+				UserID:      tokens.IDTokenClaims.Subject,
-+			},
-+			Req: authclient.OIDCAuthRequest{
-+				ConnectorID:       req.ConnectorID,
-+				CSRFToken:         req.CSRFToken,
-+				CreateWebSession:  req.CreateWebSession,
-+				ClientRedirectURL: req.ClientRedirectURL,
-+			},
-+		}, nil
++	if len(userState.GetRoles()) == 0 {
++		return nil, trace.Wrap(ErrOIDCNoRoles)
 +	}
 +
-+	return s.makeOIDCAuthResponse(ctx, req, userState, tokens.IDTokenClaims.Subject, params.SessionTTL)
++	// Login hooks can grant extra roles (e.g. through access lists), so cap the
++	// session TTL with the roles the user actually ends up with.
++	sessionRoles, err := services.FetchRoles(userState.GetRoles(), s.authServer, userState.GetTraits())
++	if err != nil {
++		return nil, trace.Wrap(err)
++	}
++	sessionTTL := utils.MinTTL(sessionRoles.AdjustSessionTTL(apidefaults.MaxCertDuration), params.SessionTTL)
++
++	return s.makeOIDCAuthResponse(ctx, req, userState, tokens.IDTokenClaims.Subject, sessionTTL)
 +}
 +
-+func (s *ossOIDCService) newRelyingParty(ctx context.Context, connector types.OIDCConnector, redirectURL string) (rp.RelyingParty, error) {
-+	scopes := connector.GetScope()
-+	if len(scopes) == 0 {
-+		scopes = []string{oidc.ScopeOpenID, "profile", "email"}
++// maxIdPTextLen caps the error text an IdP (or anyone calling the callback
++// URL) can put into audit events and user-facing messages.
++const maxIdPTextLen = 256
++
++// sanitizeIdPText drops control characters and truncates untrusted text taken
++// from the callback query.
++func sanitizeIdPText(s string) string {
++	s = strings.Map(func(r rune) rune {
++		if unicode.IsControl(r) {
++			return -1
++		}
++		return r
++	}, s)
++	if len(s) > maxIdPTextLen {
++		s = strings.ToValidUTF8(s[:maxIdPTextLen], "") + "..."
++	}
++	return s
++}
++
++// oidcAuthRequestFromProto copies the fields the proxy needs to finish a login.
++func oidcAuthRequestFromProto(req *types.OIDCAuthRequest) authclient.OIDCAuthRequest {
++	return authclient.OIDCAuthRequest{
++		ConnectorID:       req.ConnectorID,
++		CSRFToken:         req.CSRFToken,
++		CreateWebSession:  req.CreateWebSession,
++		ClientRedirectURL: req.ClientRedirectURL,
++		SSHPubKey:         req.SshPublicKey,
++		TLSPubKey:         req.TlsPublicKey,
++	}
++}
++
++func claimsToOIDCClaims(claims map[string][]string) types.OIDCClaims {
++	out := make(types.OIDCClaims, len(claims))
++	for k, v := range claims {
++		out[k] = v
++	}
++	return out
++}
++
++// oidcNonce derives the nonce sent with an auth request from its state token,
++// binding the returned ID token to that request without storing extra state.
++func oidcNonce(stateToken string) string {
++	sum := sha256.Sum256([]byte("teleport-oss-oidc-nonce:" + stateToken))
++	return hex.EncodeToString(sum[:])
++}
++
++// maxAgeClockSkew allows for clock drift between the IdP and the auth server
++// when checking iat, and auth_time against the connector's max_age.
++const maxAgeClockSkew = time.Minute
++
++func idTokenVerifierOpts(connector types.OIDCConnector, stateToken string) []rp.VerifierOption {
++	nonce := oidcNonce(stateToken)
++	opts := []rp.VerifierOption{
++		rp.WithNonce(func(context.Context) string { return nonce }),
++		rp.WithIssuedAtOffset(maxAgeClockSkew),
++	}
++	if maxAge, ok := connector.GetMaxAge(); ok {
++		opts = append(opts, rp.WithAuthTimeMaxAge(maxAge+maxAgeClockSkew))
++	}
++	// OIDC lets providers ignore acr_values. Requiring a matching acr means a
++	// provider that ignores it fails closed instead of skipping the step the
++	// connector asked for.
++	if acr := strings.Fields(connector.GetACR()); len(acr) > 0 {
++		opts = append(opts, rp.WithACRVerifier(oidc.DefaultACRVerifier(acr)))
++	}
++	return opts
++}
++
++// checkOSSOIDCConnector rejects connector settings this implementation does
++// not honor, rather than silently ignoring them.
++func checkOSSOIDCConnector(connector types.OIDCConnector) error {
++	var unsupported []string
++	if mode := connector.GetRequestObjectMode(); mode != constants.OIDCRequestObjectModeUnknown && mode != constants.OIDCRequestObjectModeNone {
++		unsupported = append(unsupported, "request_object_mode")
++	}
++	if connector.GetGoogleServiceAccountURI() != "" || connector.GetGoogleServiceAccount() != "" || connector.GetGoogleAdminEmail() != "" {
++		unsupported = append(unsupported, "google_service_account / google_admin_email")
++	}
++	if entra := connector.GetEntraIDGroupsProvider(); entra != nil && !entra.Disabled {
++		unsupported = append(unsupported, "entra_id_groups_provider")
++	}
++	if len(unsupported) > 0 {
++		return trace.BadParameter("OIDC connector %q uses settings not supported by this build: %s",
++			connector.GetName(), strings.Join(unsupported, ", "))
++	}
++	if connector.GetUsernameClaim() == "email" && connector.GetAllowUnverifiedEmail() {
++		return trace.BadParameter("OIDC connector %q takes usernames from unverified email addresses, "+
++			"which lets users pick another person's name; drop allow_unverified_email or choose another username_claim",
++			connector.GetName())
++	}
++	return nil
++}
++
++func (s *ossOIDCService) newRelyingParty(ctx context.Context, connector types.OIDCConnector, redirectURL string, verifierOpts ...rp.VerifierOption) (rp.RelyingParty, error) {
++	// The connector's scope list adds to the defaults, as upstream documents it.
++	scopes := []string{oidc.ScopeOpenID, "profile", "email"}
++	for _, scope := range connector.GetScope() {
++		if !slices.Contains(scopes, scope) {
++			scopes = append(scopes, scope)
++		}
 +	}
 +
 +	opts := []rp.Option{
 +		rp.WithHTTPClient(otelhttp.DefaultClient),
++		rp.WithVerifierOpts(verifierOpts...),
++		// Accept the ID token algorithms the provider advertises rather than
++		// only RS256. go-jose cannot verify alg "none", so it stays rejected.
++		rp.WithSigningAlgsFromDiscovery(),
 +	}
 +
 +	return rp.NewRelyingPartyOIDC(ctx,
@@ -334,7 +575,10 @@ index 0000000000..5395853d0d
 +}
 +
 +func (s *ossOIDCService) getConnectorForRequest(ctx context.Context, req *types.OIDCAuthRequest) (types.OIDCConnector, error) {
-+	if req.SSOTestFlow && req.ConnectorSpec != nil {
++	if req.SSOTestFlow {
++		if req.ConnectorSpec == nil {
++			return nil, trace.BadParameter("SSO test flow requires a connector spec")
++		}
 +		return types.NewOIDCConnector(req.ConnectorID, *req.ConnectorSpec)
 +	}
 +	return s.authServer.GetOIDCConnector(ctx, req.ConnectorID, true)
@@ -342,46 +586,60 @@ index 0000000000..5395853d0d
 +
 +func (s *ossOIDCService) extractClaims(ctx context.Context, tokens *oidc.Tokens[*oidc.IDTokenClaims], provider rp.RelyingParty) (map[string][]string, error) {
 +	idClaims := tokens.IDTokenClaims
++	claims := claimsFromIDToken(idClaims)
 +
 +	userInfo, err := rp.Userinfo[*oidc.UserInfo](ctx, tokens.AccessToken, tokens.TokenType, idClaims.Subject, provider)
 +	if err != nil {
-+		s.authServer.logger.WarnContext(ctx, "Failed to fetch OIDC userinfo, falling back to ID token claims", "error", err)
-+		return s.claimsFromIDToken(idClaims), nil
++		s.authServer.logger.WarnContext(ctx, "Failed to fetch OIDC userinfo, using ID token claims only", "error", err)
++		return claims, nil
 +	}
++	mergeUserInfoClaims(claims, idClaims, userInfo)
++	return claims, nil
++}
 +
-+	claims := make(map[string][]string)
-+	claims["sub"] = []string{userInfo.Subject}
++// mergeUserInfoClaims overlays userinfo claims on the ID token claims. Some
++// providers (Entra ID, Keycloak) put groups only in the ID token, so those
++// claims must survive a successful userinfo call.
++func mergeUserInfoClaims(claims map[string][]string, idClaims *oidc.IDTokenClaims, userInfo *oidc.UserInfo) {
++	for k, v := range userInfo.Claims {
++		claims[k] = claimValueToStringSlice(v)
++	}
++	if userInfo.Subject != "" {
++		claims["sub"] = []string{userInfo.Subject}
++	}
 +	if userInfo.PreferredUsername != "" {
 +		claims["preferred_username"] = []string{userInfo.PreferredUsername}
-+	}
-+	if userInfo.Email != "" {
-+		claims["email"] = []string{userInfo.Email}
 +	}
 +	if userInfo.Name != "" {
 +		claims["name"] = []string{userInfo.Name}
 +	}
-+	for k, v := range userInfo.Claims {
-+		claims[k] = claimValueToStringSlice(v)
++	if userInfo.Email != "" {
++		verified := bool(userInfo.EmailVerified) ||
++			(userInfo.Email == idClaims.Email && bool(idClaims.EmailVerified))
++		claims["email"] = []string{userInfo.Email}
++		claims["email_verified"] = []string{strconv.FormatBool(verified)}
 +	}
-+	return claims, nil
 +}
 +
-+func (s *ossOIDCService) claimsFromIDToken(idClaims *oidc.IDTokenClaims) map[string][]string {
++func claimsFromIDToken(idClaims *oidc.IDTokenClaims) map[string][]string {
 +	claims := make(map[string][]string)
++	for k, v := range idClaims.Claims {
++		claims[k] = claimValueToStringSlice(v)
++	}
 +	if idClaims.Subject != "" {
 +		claims["sub"] = []string{idClaims.Subject}
 +	}
 +	if idClaims.PreferredUsername != "" {
 +		claims["preferred_username"] = []string{idClaims.PreferredUsername}
 +	}
-+	if idClaims.Email != "" {
-+		claims["email"] = []string{idClaims.Email}
-+	}
 +	if idClaims.Name != "" {
 +		claims["name"] = []string{idClaims.Name}
 +	}
-+	for k, v := range idClaims.Claims {
-+		claims[k] = claimValueToStringSlice(v)
++	// zitadel decodes email_verified into a typed field rather than the
++	// generic Claims map, so copy it across for validateOIDCEmailClaims.
++	if idClaims.Email != "" {
++		claims["email"] = []string{idClaims.Email}
++		claims["email_verified"] = []string{strconv.FormatBool(bool(idClaims.EmailVerified))}
 +	}
 +	return claims
 +}
@@ -403,21 +661,28 @@ index 0000000000..5395853d0d
 +	}
 +}
 +
-+func (s *ossOIDCService) extractUsername(connector types.OIDCConnector, claims map[string][]string) string {
++// extractOIDCUsername picks the Teleport username for a login. An explicit
++// username_claim is used as configured. Otherwise the username is the email,
++// and only when the provider says it's verified: many providers let users edit
++// preferred_username, and an unverified email can name someone else.
++func extractOIDCUsername(connector types.OIDCConnector, claims map[string][]string) (string, error) {
 +	if usernameClaim := connector.GetUsernameClaim(); usernameClaim != "" {
-+		if vals, ok := claims[usernameClaim]; ok && len(vals) > 0 {
-+			return vals[0]
++		if vals := claims[usernameClaim]; len(vals) > 0 && vals[0] != "" {
++			return vals[0], nil
 +		}
++		return "", trace.BadParameter("OIDC claim %q configured as username_claim is missing", usernameClaim)
 +	}
-+	for _, fallback := range []string{"preferred_username", "email", "sub"} {
-+		if vals, ok := claims[fallback]; ok && len(vals) > 0 {
-+			return vals[0]
-+		}
++	if vals := claims["email"]; len(vals) > 0 && vals[0] != "" && slices.Contains(claims["email_verified"], "true") {
++		return vals[0], nil
 +	}
-+	return ""
++	return "", trace.BadParameter("OIDC connector %q received no verified email to use as the username; "+
++		"set username_claim to a claim users cannot change", connector.GetName())
 +}
 +
-+func (s *ossOIDCService) calculateOIDCUser(ctx context.Context, connector types.OIDCConnector, claims map[string][]string, username string, req *types.OIDCAuthRequest) (*CreateUserParams, error) {
++// posixLoginPattern matches names that are usable as host logins.
++var posixLoginPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
++
++func (s *ossOIDCService) calculateOIDCUser(ctx context.Context, diagCtx *SSODiagContext, connector types.OIDCConnector, claims map[string][]string, username string, req *types.OIDCAuthRequest) (*CreateUserParams, error) {
 +	if err := validateOIDCEmailClaims(connector, claims); err != nil {
 +		return nil, trace.Wrap(err)
 +	}
@@ -427,17 +692,28 @@ index 0000000000..5395853d0d
 +		Username:      username,
 +	}
 +
-+	_, p.Roles = services.TraitsToRoles(connector.GetTraitMappings(), claims)
++	var warnings []string
++	warnings, p.Roles = services.TraitsToRoles(connector.GetTraitMappings(), claims)
++	if len(warnings) > 0 {
++		diagCtx.Info.OIDCClaimsToRolesWarnings = &types.SSOWarnings{
++			Message:  "Failed to map claims to roles",
++			Warnings: warnings,
++		}
++	}
 +	if len(p.Roles) == 0 {
-+		return nil, trace.AccessDenied("user %q has no roles mapped from OIDC claims; check the connector's claims_to_roles configuration", username)
++		return nil, trace.Wrap(ErrOIDCNoRoles, "user %q has no roles mapped from OIDC claims", username)
 +	}
 +
 +	p.KubeGroups = claims[constants.TraitKubeGroups]
 +	p.KubeUsers = claims[constants.TraitKubeUsers]
 +	p.Traits = map[string][]string{
-+		constants.TraitLogins:     {p.Username},
 +		constants.TraitKubeGroups: p.KubeGroups,
 +		constants.TraitKubeUsers:  p.KubeUsers,
++	}
++	// Seed logins with the username only when it is a usable host login; an
++	// email address or opaque ID in {{internal.logins}} would never match.
++	if posixLoginPattern.MatchString(p.Username) {
++		p.Traits[constants.TraitLogins] = []string{p.Username}
 +	}
 +	for k, v := range claims {
 +		if _, exists := p.Traits[k]; !exists {
@@ -453,15 +729,20 @@ index 0000000000..5395853d0d
 +		return nil, trace.Wrap(err)
 +	}
 +	p.Traits = evaluationOutput.Traits
++	diagCtx.Info.AppliedLoginRules = evaluationOutput.AppliedRules
++	diagCtx.Info.OIDCTraitsFromClaims = p.Traits
 +	p.KubeGroups = p.Traits[constants.TraitKubeGroups]
 +	p.KubeUsers = p.Traits[constants.TraitKubeUsers]
 +
-+	roles, err := services.FetchRoles(p.Roles, s.authServer, p.Traits)
++	roles, err := services.FetchRolesWithContext(p.Roles, s.authServer, services.RoleTemplateContext{
++		Username: p.Username,
++		Traits:   p.Traits,
++	})
 +	if err != nil {
 +		return nil, trace.Wrap(err)
 +	}
-+	roleTTL := roles.AdjustSessionTTL(apidefaults.MaxCertDuration)
-+	p.SessionTTL = utils.MinTTL(roleTTL, req.CertTTL)
++	p.MaxSessionTTL = roles.AdjustSessionTTL(apidefaults.MaxCertDuration)
++	p.SessionTTL = utils.MinTTL(p.MaxSessionTTL, req.CertTTL)
 +
 +	return &p, nil
 +}
@@ -474,7 +755,8 @@ index 0000000000..5395853d0d
 +		"dry_run", dryRun,
 +	)
 +
-+	expires := s.authServer.GetClock().Now().UTC().Add(p.SessionTTL)
++	now := s.authServer.GetClock().Now().UTC()
++	expires := now.Add(p.SessionTTL)
 +
 +	user := &types.UserV2{
 +		Kind:    types.KindUser,
@@ -504,15 +786,13 @@ index 0000000000..5395853d0d
 +		},
 +	}
 +
-+	if dryRun {
-+		return user, nil
-+	}
-+
 +	existingUser, err := s.authServer.Services.GetUser(ctx, p.Username, false)
 +	if err != nil && !trace.IsNotFound(err) {
 +		return nil, trace.Wrap(err)
 +	}
 +
++	// Run the ownership checks in dry runs too, so `tctl sso test` reports a
++	// login that would be refused.
 +	if existingUser != nil {
 +		ref := user.GetCreatedBy().Connector
 +		if !ref.IsSameProvider(existingUser.GetCreatedBy().Connector) {
@@ -522,6 +802,14 @@ index 0000000000..5395853d0d
 +		if !hasMatchingOIDCIdentity(existingUser, p.ConnectorName, p.Username, subject) {
 +			return nil, trace.AccessDenied("OIDC subject for user %q does not match the existing OIDC identity", existingUser.GetName())
 +		}
++	}
++
++	if dryRun {
++		return user, nil
++	}
++
++	if existingUser != nil {
++		user.SetExpiry(SSOUserExpiry(existingUser.Expiry(), now, p.SessionTTL, p.MaxSessionTTL))
 +		user.SetRevision(existingUser.GetRevision())
 +		if _, err := s.authServer.UpdateUser(ctx, user); err != nil {
 +			return nil, trace.Wrap(err)
@@ -576,14 +864,7 @@ index 0000000000..5395853d0d
 +			Username:    userState.GetName(),
 +			UserID:      subject,
 +		},
-+		Req: authclient.OIDCAuthRequest{
-+			ConnectorID:       req.ConnectorID,
-+			CSRFToken:         req.CSRFToken,
-+			CreateWebSession:  req.CreateWebSession,
-+			ClientRedirectURL: req.ClientRedirectURL,
-+			SSHPubKey:         req.SshPublicKey,
-+			TLSPubKey:         req.TlsPublicKey,
-+		},
++		Req: oidcAuthRequestFromProto(req),
 +	}
 +
 +	if req.CreateWebSession {
@@ -618,6 +899,7 @@ index 0000000000..5395853d0d
 +			KubernetesCluster:       req.KubernetesCluster,
 +			LoginIP:                 req.ClientLoginIP,
 +			Scope:                   req.Scope,
++			EncryptionPublicKey:     req.EncryptionPublicKey,
 +		})
 +		if err != nil {
 +			return nil, trace.Wrap(err, "Failed to create session certificate.")
@@ -632,8 +914,8 @@ index 0000000000..5395853d0d
 +		auth.TLSCert = tlsCert
 +
 +		authority, err := s.authServer.GetCertAuthority(ctx, types.CertAuthID{
-+			Type:       types.HostCA,
-+			DomainName: clusterName.GetClusterName(),
++			Type:        types.HostCA,
++			ClusterName: clusterName.GetClusterName(),
 +		}, false)
 +		if err != nil {
 +			return nil, trace.Wrap(err, "Failed to obtain cluster's host CA.")
@@ -648,28 +930,14 @@ index 0000000000..5395853d0d
 +			"username", userState.GetName(), "error", err)
 +	}
 +
-+	if err := s.authServer.emitter.EmitAuditEvent(ctx, &apievents.UserLogin{
-+		Metadata: apievents.Metadata{
-+			Type: events.UserLoginEvent,
-+			Code: events.UserSSOLoginCode,
-+		},
-+		UserMetadata: apievents.UserMetadata{
-+			User: userState.GetName(),
-+		},
-+		Method:             events.LoginMethodOIDC,
-+		ConnectionMetadata: authz.ConnectionMetadata(ctx),
-+	}); err != nil {
-+		s.authServer.logger.WarnContext(ctx, "Failed to emit OIDC login event", "error", err)
-+	}
-+
 +	return &auth, nil
 +}
 diff --git a/lib/auth/oidc_service_test.go b/lib/auth/oidc_service_test.go
 new file mode 100644
-index 0000000000..03327c708e
+index 00000000..2bbac1f7
 --- /dev/null
 +++ b/lib/auth/oidc_service_test.go
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,551 @@
 +// Copyright 2025 Danny Sauer and contributors
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -687,12 +955,28 @@ index 0000000000..03327c708e
 +package auth
 +
 +import (
++	"context"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"encoding/json"
++	"maps"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
 +	"testing"
++	"time"
++	"unicode/utf8"
 +
++	jose "github.com/go-jose/go-jose/v4"
++	"github.com/gravitational/trace"
 +	"github.com/stretchr/testify/assert"
 +	"github.com/stretchr/testify/require"
++	"github.com/zitadel/oidc/v3/pkg/client/rp"
 +	"github.com/zitadel/oidc/v3/pkg/oidc"
 +
++	"github.com/gravitational/teleport/api/constants"
 +	"github.com/gravitational/teleport/api/types"
 +)
 +
@@ -718,103 +1002,102 @@ index 0000000000..03327c708e
 +	}
 +}
 +
-+func TestExtractUsername(t *testing.T) {
-+	svc := &ossOIDCService{}
-+
-+	t.Run("custom username_claim", func(t *testing.T) {
-+		conn := newTestOIDCConnector(t, "custom", types.OIDCConnectorSpecV3{
++func TestExtractOIDCUsername(t *testing.T) {
++	newConn := func(t *testing.T, usernameClaim string) types.OIDCConnector {
++		return newTestOIDCConnector(t, "conn", types.OIDCConnectorSpecV3{
 +			IssuerURL:     "https://example.com",
 +			ClientID:      "id",
 +			ClientSecret:  "secret",
 +			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
 +			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
-+			UsernameClaim: "nickname",
++			UsernameClaim: usernameClaim,
 +		})
-+		claims := map[string][]string{
-+			"sub":                {"sub-123"},
-+			"preferred_username": {"alice"},
-+			"email":              {"alice@example.com"},
-+			"nickname":           {"coolalice"},
++	}
++	all := map[string][]string{
++		"sub":                {"sub-123"},
++		"preferred_username": {"root"},
++		"email":              {"alice@example.com"},
++		"email_verified":     {"true"},
++		"nickname":           {"coolalice"},
++	}
++	without := func(keys ...string) map[string][]string {
++		out := maps.Clone(all)
++		for _, k := range keys {
++			delete(out, k)
 +		}
-+		assert.Equal(t, "coolalice", svc.extractUsername(conn, claims))
-+	})
++		return out
++	}
 +
-+	t.Run("custom claim missing falls through to preferred_username", func(t *testing.T) {
-+		conn := newTestOIDCConnector(t, "missing-custom", types.OIDCConnectorSpecV3{
-+			IssuerURL:     "https://example.com",
-+			ClientID:      "id",
-+			ClientSecret:  "secret",
-+			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
-+			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
-+			UsernameClaim: "nickname",
++	tests := []struct {
++		name          string
++		usernameClaim string
++		claims        map[string][]string
++		want          string
++		wantErr       bool
++	}{
++		{name: "explicit username_claim", usernameClaim: "nickname", claims: all, want: "coolalice"},
++		{name: "explicit claim may be preferred_username", usernameClaim: "preferred_username", claims: all, want: "root"},
++		{name: "explicit claim missing is an error", usernameClaim: "nickname", claims: without("nickname"), wantErr: true},
++		{name: "default skips preferred_username for verified email", claims: all, want: "alice@example.com"},
++		{name: "default rejects unverified email", claims: map[string][]string{"sub": {"sub-123"}, "preferred_username": {"root"}, "email": {"alice@example.com"}, "email_verified": {"false"}}, wantErr: true},
++		{name: "default never uses subject or preferred_username", claims: without("email", "email_verified"), wantErr: true},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			got, err := extractOIDCUsername(newConn(t, tt.usernameClaim), tt.claims)
++			if tt.wantErr {
++				require.Error(t, err)
++				return
++			}
++			require.NoError(t, err)
++			assert.Equal(t, tt.want, got)
 +		})
-+		claims := map[string][]string{
-+			"sub":                {"sub-123"},
-+			"preferred_username": {"alice"},
-+			"email":              {"alice@example.com"},
-+		}
-+		assert.Equal(t, "alice", svc.extractUsername(conn, claims))
-+	})
++	}
++}
 +
-+	t.Run("fallback preferred_username", func(t *testing.T) {
-+		conn := newTestOIDCConnector(t, "no-claim", types.OIDCConnectorSpecV3{
-+			IssuerURL:     "https://example.com",
-+			ClientID:      "id",
-+			ClientSecret:  "secret",
-+			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
-+			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
-+		})
-+		claims := map[string][]string{
-+			"sub":                {"sub-123"},
-+			"preferred_username": {"alice"},
-+			"email":              {"alice@example.com"},
-+		}
-+		assert.Equal(t, "alice", svc.extractUsername(conn, claims))
-+	})
++func TestOIDCNonce(t *testing.T) {
++	assert.Equal(t, oidcNonce("state-a"), oidcNonce("state-a"))
++	assert.NotEqual(t, oidcNonce("state-a"), oidcNonce("state-b"))
++	assert.NotContains(t, oidcNonce("state-a"), "state-a")
++}
 +
-+	t.Run("fallback email when preferred_username missing", func(t *testing.T) {
-+		conn := newTestOIDCConnector(t, "email-fallback", types.OIDCConnectorSpecV3{
-+			IssuerURL:     "https://example.com",
-+			ClientID:      "id",
-+			ClientSecret:  "secret",
-+			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
-+			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
-+		})
-+		claims := map[string][]string{
-+			"sub":   {"sub-123"},
-+			"email": {"alice@example.com"},
-+		}
-+		assert.Equal(t, "alice@example.com", svc.extractUsername(conn, claims))
-+	})
++func TestCheckOSSOIDCConnector(t *testing.T) {
++	base := types.OIDCConnectorSpecV3{
++		IssuerURL:     "https://example.com",
++		ClientID:      "id",
++		ClientSecret:  "secret",
++		RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
++		ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
++	}
++	require.NoError(t, checkOSSOIDCConnector(newTestOIDCConnector(t, "plain", base)))
 +
-+	t.Run("fallback sub when all else missing", func(t *testing.T) {
-+		conn := newTestOIDCConnector(t, "sub-fallback", types.OIDCConnectorSpecV3{
-+			IssuerURL:     "https://example.com",
-+			ClientID:      "id",
-+			ClientSecret:  "secret",
-+			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
-+			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
-+		})
-+		claims := map[string][]string{
-+			"sub": {"sub-123"},
-+		}
-+		assert.Equal(t, "sub-123", svc.extractUsername(conn, claims))
-+	})
++	signed := base
++	signed.RequestObjectMode = string(constants.OIDCRequestObjectModeSigned)
++	require.True(t, trace.IsBadParameter(checkOSSOIDCConnector(newTestOIDCConnector(t, "signed", signed))))
 +
-+	t.Run("empty claims returns empty string", func(t *testing.T) {
-+		conn := newTestOIDCConnector(t, "empty", types.OIDCConnectorSpecV3{
-+			IssuerURL:     "https://example.com",
-+			ClientID:      "id",
-+			ClientSecret:  "secret",
-+			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
-+			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
-+		})
-+		assert.Equal(t, "", svc.extractUsername(conn, map[string][]string{}))
-+	})
++	entra := base
++	entra.EntraIdGroupsProvider = &types.EntraIDGroupsProvider{}
++	require.True(t, trace.IsBadParameter(checkOSSOIDCConnector(newTestOIDCConnector(t, "entra", entra))))
++
++	entra.EntraIdGroupsProvider = &types.EntraIDGroupsProvider{Disabled: true}
++	require.NoError(t, checkOSSOIDCConnector(newTestOIDCConnector(t, "entra-off", entra)))
++
++	emailNames := base
++	emailNames.UsernameClaim = "email"
++	require.NoError(t, checkOSSOIDCConnector(newTestOIDCConnector(t, "email", emailNames)))
++	emailNames.AllowUnverifiedEmail = true
++	require.True(t, trace.IsBadParameter(checkOSSOIDCConnector(newTestOIDCConnector(t, "email-unverified", emailNames))))
++}
++
++func TestSanitizeIdPText(t *testing.T) {
++	assert.Equal(t, "access denied", sanitizeIdPText("access denied"))
++	assert.Equal(t, "line oneline two", sanitizeIdPText("line one\r\nline two"))
++	long := sanitizeIdPText(strings.Repeat("é", maxIdPTextLen))
++	assert.True(t, utf8.ValidString(long))
++	assert.LessOrEqual(t, len(long), maxIdPTextLen+len("..."))
 +}
 +
 +func TestClaimsFromIDToken(t *testing.T) {
-+	svc := &ossOIDCService{}
 +
 +	t.Run("all standard claims present", func(t *testing.T) {
 +		idClaims := &oidc.IDTokenClaims{
@@ -829,7 +1112,7 @@ index 0000000000..03327c708e
 +			"groups": []any{"admin", "users"},
 +		}
 +
-+		claims := svc.claimsFromIDToken(idClaims)
++		claims := claimsFromIDToken(idClaims)
 +
 +		assert.Equal(t, []string{"sub-123"}, claims["sub"])
 +		assert.Equal(t, []string{"alice"}, claims["preferred_username"])
@@ -845,7 +1128,7 @@ index 0000000000..03327c708e
 +			},
 +		}
 +
-+		claims := svc.claimsFromIDToken(idClaims)
++		claims := claimsFromIDToken(idClaims)
 +
 +		assert.Equal(t, []string{"sub-456"}, claims["sub"])
 +		assert.NotContains(t, claims, "preferred_username")
@@ -864,7 +1147,7 @@ index 0000000000..03327c708e
 +			"team":       []any{"backend", "infra"},
 +		}
 +
-+		claims := svc.claimsFromIDToken(idClaims)
++		claims := claimsFromIDToken(idClaims)
 +
 +		assert.Equal(t, []string{"engineering"}, claims["department"])
 +		assert.Equal(t, []string{"backend", "infra"}, claims["team"])
@@ -872,7 +1155,7 @@ index 0000000000..03327c708e
 +
 +	t.Run("empty subject omitted", func(t *testing.T) {
 +		idClaims := &oidc.IDTokenClaims{}
-+		claims := svc.claimsFromIDToken(idClaims)
++		claims := claimsFromIDToken(idClaims)
 +		assert.NotContains(t, claims, "sub")
 +	})
 +}
@@ -883,26 +1166,334 @@ index 0000000000..03327c708e
 +	require.NoError(t, err)
 +	return conn
 +}
-diff --git a/lib/auth/sso_mfa.go b/lib/auth/sso_mfa.go
-index 57483000cf..f1b52c0a7f 100644
---- a/lib/auth/sso_mfa.go
-+++ b/lib/auth/sso_mfa.go
-@@ -132,6 +132,10 @@ func (a *Server) verifySSOMFASession(ctx context.Context, username, sessionID, t
- 	}
-
- 	// Verify the token matches.
-+	if mfaSess.Token == "" || token == "" {
-+		return nil, trace.AccessDenied("invalid SSO MFA challenge response")
++
++func TestClaimsFromIDTokenEmailVerified(t *testing.T) {
++
++	idClaims := &oidc.IDTokenClaims{TokenClaims: oidc.TokenClaims{Subject: "sub"}}
++	idClaims.Email = "alice@example.com"
++	assert.Equal(t, []string{"false"}, claimsFromIDToken(idClaims)["email_verified"])
++
++	idClaims.EmailVerified = true
++	assert.Equal(t, []string{"true"}, claimsFromIDToken(idClaims)["email_verified"])
++
++	idClaims.Email = ""
++	assert.NotContains(t, claimsFromIDToken(idClaims), "email_verified")
++}
++
++func TestValidateOIDCEmailClaims(t *testing.T) {
++	newConnector := func(allowUnverified bool) types.OIDCConnector {
++		conn, err := types.NewOIDCConnector("test", types.OIDCConnectorSpecV3{
++			ClientID:             "client",
++			ClientSecret:         "secret",
++			ClaimsToRoles:        []types.ClaimMapping{{Claim: "groups", Value: "admin", Roles: []string{"access"}}},
++			RedirectURLs:         []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
++			AllowUnverifiedEmail: allowUnverified,
++		})
++		require.NoError(t, err)
++		return conn
 +	}
 +
- 	if subtle.ConstantTimeCompare([]byte(mfaSess.Token), []byte(token)) == 0 {
- 		return nil, trace.AccessDenied("invalid SSO MFA challenge response")
- 	}
++	tests := []struct {
++		name            string
++		allowUnverified bool
++		claims          map[string][]string
++		wantErr         bool
++	}{
++		{name: "no email", claims: map[string][]string{"sub": {"x"}}},
++		{name: "verified email", claims: map[string][]string{"email": {"a@b.c"}, "email_verified": {"true"}}},
++		{name: "unverified email", claims: map[string][]string{"email": {"a@b.c"}, "email_verified": {"false"}}, wantErr: true},
++		{name: "missing email_verified", claims: map[string][]string{"email": {"a@b.c"}}, wantErr: true},
++		{name: "unverified allowed", allowUnverified: true, claims: map[string][]string{"email": {"a@b.c"}, "email_verified": {"false"}}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			err := validateOIDCEmailClaims(newConnector(tt.allowUnverified), tt.claims)
++			if tt.wantErr {
++				require.True(t, trace.IsAccessDenied(err), "expected AccessDenied, got %v", err)
++				return
++			}
++			require.NoError(t, err)
++		})
++	}
++}
++
++type staticKeySet struct{ key *ecdsa.PublicKey }
++
++func (k staticKeySet) VerifySignature(_ context.Context, jws *jose.JSONWebSignature) ([]byte, error) {
++	return jws.Verify(k.key)
++}
++
++func TestIDTokenVerifierOpts(t *testing.T) {
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	require.NoError(t, err)
++	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, nil)
++	require.NoError(t, err)
++
++	const issuer, clientID, state = "https://idp.example.com", "client", "state-token"
++	sign := func(t *testing.T, mutate func(*oidc.IDTokenClaims)) string {
++		now := time.Now()
++		claims := &oidc.IDTokenClaims{TokenClaims: oidc.TokenClaims{
++			Issuer:     issuer,
++			Subject:    "sub-123",
++			Audience:   oidc.Audience{clientID},
++			Expiration: oidc.FromTime(now.Add(time.Hour)),
++			IssuedAt:   oidc.FromTime(now),
++			AuthTime:   oidc.FromTime(now.Add(-time.Minute)),
++			Nonce:      oidcNonce(state),
++		}}
++		mutate(claims)
++		payload, err := json.Marshal(claims)
++		require.NoError(t, err)
++		jws, err := signer.Sign(payload)
++		require.NoError(t, err)
++		token, err := jws.CompactSerialize()
++		require.NoError(t, err)
++		return token
++	}
++	newConn := func(t *testing.T, mutate func(*types.OIDCConnectorSpecV3)) types.OIDCConnector {
++		spec := types.OIDCConnectorSpecV3{
++			IssuerURL:     issuer,
++			ClientID:      clientID,
++			ClientSecret:  "secret",
++			RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
++			ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "*", Roles: []string{"access"}}},
++		}
++		mutate(&spec)
++		return newTestOIDCConnector(t, "conn", spec)
++	}
++	noop := func(*types.OIDCConnectorSpecV3) {}
++	maxAge := func(d time.Duration) func(*types.OIDCConnectorSpecV3) {
++		return func(s *types.OIDCConnectorSpecV3) { s.MaxAge = &types.MaxAge{Value: types.Duration(d)} }
++	}
++	acr := func(s *types.OIDCConnectorSpecV3) { s.ACR = "urn:mfa urn:hwk" }
++
++	tests := []struct {
++		name    string
++		conn    func(*types.OIDCConnectorSpecV3)
++		claims  func(*oidc.IDTokenClaims)
++		wantErr error
++	}{
++		{name: "valid", conn: noop, claims: func(*oidc.IDTokenClaims) {}},
++		{name: "nonce for another request", conn: noop, claims: func(c *oidc.IDTokenClaims) { c.Nonce = oidcNonce("other") }, wantErr: oidc.ErrNonceInvalid},
++		{name: "missing nonce", conn: noop, claims: func(c *oidc.IDTokenClaims) { c.Nonce = "" }, wantErr: oidc.ErrNonceInvalid},
++		{name: "recent auth within max_age", conn: maxAge(10 * time.Minute), claims: func(*oidc.IDTokenClaims) {}},
++		{name: "max_age zero allows fresh auth", conn: maxAge(0), claims: func(c *oidc.IDTokenClaims) { c.AuthTime = oidc.FromTime(time.Now()) }},
++		{name: "stale auth beyond max_age", conn: maxAge(10 * time.Minute), claims: func(c *oidc.IDTokenClaims) { c.AuthTime = oidc.FromTime(time.Now().Add(-time.Hour)) }, wantErr: oidc.ErrAuthTimeToOld},
++		{name: "max_age requires auth_time", conn: maxAge(10 * time.Minute), claims: func(c *oidc.IDTokenClaims) { c.AuthTime = 0 }, wantErr: oidc.ErrAuthTimeNotPresent},
++		{name: "requested acr returned", conn: acr, claims: func(c *oidc.IDTokenClaims) { c.AuthenticationContextClassReference = "urn:hwk" }},
++		{name: "unrequested acr returned", conn: acr, claims: func(c *oidc.IDTokenClaims) { c.AuthenticationContextClassReference = "urn:password" }, wantErr: oidc.ErrAcrInvalid},
++		{name: "acr missing", conn: acr, claims: func(*oidc.IDTokenClaims) {}, wantErr: oidc.ErrAcrInvalid},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			verifier := rp.NewIDTokenVerifier(issuer, clientID, staticKeySet{&key.PublicKey},
++				append([]rp.VerifierOption{rp.WithSupportedSigningAlgorithms(string(jose.ES256))},
++					idTokenVerifierOpts(newConn(t, tt.conn), state)...)...)
++			_, err := rp.VerifyIDToken[*oidc.IDTokenClaims](context.Background(), sign(t, tt.claims), verifier)
++			if tt.wantErr != nil {
++				require.ErrorIs(t, err, tt.wantErr)
++				return
++			}
++			require.NoError(t, err)
++		})
++	}
++}
++
++// fakeIdP is a minimal OIDC provider: discovery, JWKS, token and userinfo.
++type fakeIdP struct {
++	t         *testing.T
++	srv       *httptest.Server
++	signer    jose.Signer
++	jwks      jose.JSONWebKeySet
++	idClaims  func(issuer string) *oidc.IDTokenClaims
++	userInfo  map[string]any
++	challenge string // PKCE challenge the token endpoint expects; empty means none
++}
++
++func newFakeIdP(t *testing.T) *fakeIdP {
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	require.NoError(t, err)
++	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key},
++		(&jose.SignerOptions{}).WithHeader("kid", "test"))
++	require.NoError(t, err)
++	idp := &fakeIdP{
++		t:      t,
++		signer: signer,
++		jwks:   jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: string(jose.ES256), Use: "sig"}}},
++	}
++
++	mux := http.NewServeMux()
++	writeJSON := func(w http.ResponseWriter, v any) {
++		w.Header().Set("Content-Type", "application/json")
++		require.NoError(t, json.NewEncoder(w).Encode(v))
++	}
++	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
++		writeJSON(w, map[string]any{
++			"issuer":                                idp.srv.URL,
++			"authorization_endpoint":                idp.srv.URL + "/authorize",
++			"token_endpoint":                        idp.srv.URL + "/token",
++			"userinfo_endpoint":                     idp.srv.URL + "/userinfo",
++			"jwks_uri":                              idp.srv.URL + "/jwks",
++			"id_token_signing_alg_values_supported": []string{string(jose.ES256)},
++		})
++	})
++	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, idp.jwks) })
++	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
++		if !assert.NoError(t, r.ParseForm()) {
++			http.Error(w, "bad form", http.StatusBadRequest)
++			return
++		}
++		verifier := r.PostForm.Get("code_verifier")
++		if idp.challenge == "" {
++			assert.Empty(t, verifier, "unexpected PKCE verifier")
++		} else {
++			assert.Equal(t, idp.challenge, oidc.NewSHACodeChallenge(verifier), "PKCE verifier does not match challenge")
++		}
++		payload, err := json.Marshal(idp.idClaims(idp.srv.URL))
++		require.NoError(t, err)
++		jws, err := idp.signer.Sign(payload)
++		require.NoError(t, err)
++		idToken, err := jws.CompactSerialize()
++		require.NoError(t, err)
++		writeJSON(w, map[string]any{
++			"access_token": "access-token",
++			"token_type":   "Bearer",
++			"expires_in":   300,
++			"id_token":     idToken,
++		})
++	})
++	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
++		assert.Equal(t, "Bearer access-token", r.Header.Get("Authorization"))
++		writeJSON(w, idp.userInfo)
++	})
++	idp.srv = httptest.NewServer(mux)
++	t.Cleanup(idp.srv.Close)
++	return idp
++}
++
++func TestOIDCLoginAgainstFakeIdP(t *testing.T) {
++	const state = "state-token"
++	ctx := context.Background()
++
++	for _, pkceMode := range []string{"", string(constants.OIDCPKCEModeDisabled)} {
++		t.Run("pkce_mode="+pkceMode, func(t *testing.T) {
++			idp := newFakeIdP(t)
++			idp.idClaims = func(issuer string) *oidc.IDTokenClaims {
++				now := time.Now()
++				c := &oidc.IDTokenClaims{TokenClaims: oidc.TokenClaims{
++					Issuer:     issuer,
++					Subject:    "sub-123",
++					Audience:   oidc.Audience{"client"},
++					Expiration: oidc.FromTime(now.Add(time.Hour)),
++					IssuedAt:   oidc.FromTime(now),
++					AuthTime:   oidc.FromTime(now),
++					Nonce:      oidcNonce(state),
++				}}
++				// Groups only in the ID token, as Entra ID and Keycloak send them.
++				c.Claims = map[string]any{"groups": []any{"admins"}}
++				return c
++			}
++			idp.userInfo = map[string]any{
++				"sub":                "sub-123",
++				"email":              "alice@example.com",
++				"email_verified":     true,
++				"preferred_username": "root",
++			}
++
++			conn := newTestOIDCConnector(t, "fake", types.OIDCConnectorSpecV3{
++				IssuerURL:     idp.srv.URL,
++				ClientID:      "client",
++				ClientSecret:  "secret",
++				RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
++				ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "admins", Roles: []string{"access"}}},
++				Scope:         []string{"groups"},
++				MaxAge:        &types.MaxAge{Value: types.Duration(time.Hour)},
++				PKCEMode:      pkceMode,
++			})
++
++			svc := &ossOIDCService{}
++			provider, err := svc.newRelyingParty(ctx, conn, conn.GetRedirectURLs()[0], idTokenVerifierOpts(conn, state)...)
++			require.NoError(t, err)
++
++			authURL, verifier, err := buildOIDCAuthURL(provider, conn, state, "alice@example.com")
++			require.NoError(t, err)
++			u, err := url.Parse(authURL)
++			require.NoError(t, err)
++			q := u.Query()
++			assert.Equal(t, idp.srv.URL+"/authorize", u.Scheme+"://"+u.Host+u.Path)
++			assert.Equal(t, state, q.Get("state"))
++			assert.Equal(t, oidcNonce(state), q.Get("nonce"))
++			assert.Equal(t, "3600", q.Get("max_age"))
++			assert.Equal(t, "alice@example.com", q.Get("login_hint"))
++			assert.ElementsMatch(t, []string{"openid", "profile", "email", "groups"}, strings.Fields(q.Get("scope")))
++			if pkceMode == string(constants.OIDCPKCEModeDisabled) {
++				assert.Empty(t, verifier)
++				assert.Empty(t, q.Get("code_challenge"))
++			} else {
++				require.NotEmpty(t, verifier)
++				assert.Equal(t, oidc.NewSHACodeChallenge(verifier), q.Get("code_challenge"))
++				assert.Equal(t, "S256", q.Get("code_challenge_method"))
++				idp.challenge = q.Get("code_challenge")
++			}
++
++			var exchangeOpts []rp.CodeExchangeOpt
++			if verifier != "" {
++				exchangeOpts = append(exchangeOpts, rp.WithCodeVerifier(verifier))
++			}
++			tokens, err := rp.CodeExchange[*oidc.IDTokenClaims](ctx, "code", provider, exchangeOpts...)
++			require.NoError(t, err)
++
++			claims, err := svc.extractClaims(ctx, tokens, provider)
++			require.NoError(t, err)
++			assert.Equal(t, []string{"admins"}, claims["groups"], "ID token claims must survive the userinfo merge")
++			assert.Equal(t, []string{"alice@example.com"}, claims["email"])
++			assert.Equal(t, []string{"true"}, claims["email_verified"])
++
++			username, err := extractOIDCUsername(conn, claims)
++			require.NoError(t, err)
++			assert.Equal(t, "alice@example.com", username)
++		})
++	}
++}
++
++func TestOIDCLoginRejectsReplayedNonce(t *testing.T) {
++	ctx := context.Background()
++	idp := newFakeIdP(t)
++	idp.idClaims = func(issuer string) *oidc.IDTokenClaims {
++		now := time.Now()
++		return &oidc.IDTokenClaims{TokenClaims: oidc.TokenClaims{
++			Issuer:     issuer,
++			Subject:    "sub-123",
++			Audience:   oidc.Audience{"client"},
++			Expiration: oidc.FromTime(now.Add(time.Hour)),
++			IssuedAt:   oidc.FromTime(now),
++			Nonce:      oidcNonce("some-other-request"),
++		}}
++	}
++	conn := newTestOIDCConnector(t, "fake", types.OIDCConnectorSpecV3{
++		IssuerURL:     idp.srv.URL,
++		ClientID:      "client",
++		ClientSecret:  "secret",
++		RedirectURLs:  []string{"https://proxy.example.com/v1/webapi/oidc/callback"},
++		ClaimsToRoles: []types.ClaimMapping{{Claim: "groups", Value: "admins", Roles: []string{"access"}}},
++		PKCEMode:      string(constants.OIDCPKCEModeDisabled),
++	})
++	provider, err := (&ossOIDCService{}).newRelyingParty(ctx, conn, conn.GetRedirectURLs()[0], idTokenVerifierOpts(conn, "this-request")...)
++	require.NoError(t, err)
++	_, err = rp.CodeExchange[*oidc.IDTokenClaims](ctx, "code", provider)
++	require.ErrorIs(t, err, oidc.ErrNonceInvalid)
++}
++
++func TestPOSIXLoginSeeding(t *testing.T) {
++	for name, want := range map[string]bool{"alice": true, "_svc-1": true, "alice@example.com": false, "Alice": false, "sub|123": false} {
++		assert.Equal(t, want, posixLoginPattern.MatchString(name), name)
++	}
++}
 diff --git a/lib/service/service.go b/lib/service/service.go
-index 9452e055dd..0531ee3900 100644
+index 7fbf908a..d1f65f84 100644
 --- a/lib/service/service.go
 +++ b/lib/service/service.go
-@@ -2543,6 +2543,8 @@ func (process *TeleportProcess) initAuthService() error {
+@@ -2689,6 +2689,8 @@ func (process *TeleportProcess) initAuthService() error {
  	}
  	authServer.SetLockWatcher(lockWatcher)
 
@@ -912,12 +1503,12 @@ index 9452e055dd..0531ee3900 100644
  		externalAuditStorage.SetGenerateOIDCTokenFn(authServer.GenerateExternalAuditStorageOIDCToken)
  	}
 diff --git a/lib/web/apiserver.go b/lib/web/apiserver.go
-index 0d447cd0e1..8bdf7e5160 100644
+index d8e382d3..762cd624 100644
 --- a/lib/web/apiserver.go
 +++ b/lib/web/apiserver.go
-@@ -981,6 +981,11 @@ func (h *Handler) bindDefaultEndpoints() {
- 	h.GET("/webapi/github/callback", h.WithMetaRedirect(h.githubCallback))
- 	h.POST("/webapi/github/login/console", h.WithLimiter(h.githubLoginConsole))
+@@ -1136,6 +1136,11 @@ func (h *Handler) bindDefaultEndpoints() {
+ 	// GitHub oauth callback for integrations/authenciated users.
+ 	h.POST("/webapi/github/integration/callback", h.WithAuth(h.githubIntegrationCallback))
 
 +	// OIDC connector handlers
 +	h.GET("/webapi/oidc/login/web", h.WithRedirect(h.oidcLoginWeb))
@@ -927,7 +1518,7 @@ index 0d447cd0e1..8bdf7e5160 100644
  	// MFA public endpoints.
  	h.POST("/webapi/sites/:site/mfa/required", h.WithClusterAuth(h.isMFARequired))
  	h.POST("/webapi/mfa/login/begin", h.WithLimiter(h.mfaLoginBegin))
-@@ -2517,6 +2522,157 @@ func (h *Handler) githubCallback(w http.ResponseWriter, r *http.Request, p httpr
+@@ -2757,6 +2762,166 @@ func (h *Handler) githubCallback(w http.ResponseWriter, r *http.Request, p httpr
  	return redirectURL.String()
  }
 
@@ -954,6 +1545,7 @@ index 0d447cd0e1..8bdf7e5160 100644
 +		ClientRedirectURL: req.ClientRedirectURL,
 +		ClientLoginIP:     remoteAddr,
 +		ClientUserAgent:   r.UserAgent(),
++		Scope:             req.Scope,
 +	})
 +	if err != nil {
 +		logger.ErrorContext(r.Context(), "Error creating auth request", "error", err)
@@ -997,6 +1589,7 @@ index 0d447cd0e1..8bdf7e5160 100644
 +		KubernetesCluster:       req.KubernetesCluster,
 +		ClientLoginIP:           remoteAddr,
 +		Scope:                   req.Scope,
++		EncryptionPublicKey:     req.EncryptionPublicKey,
 +	})
 +	if err != nil {
 +		logger.ErrorContext(r.Context(), "Failed to create OIDC auth request", "error", err)
@@ -1013,7 +1606,8 @@ index 0d447cd0e1..8bdf7e5160 100644
 +
 +func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request, p httprouter.Params) string {
 +	logger := h.logger.With("auth", "oidc")
-+	logger.DebugContext(r.Context(), "Callback start", "query", r.URL.Query())
++	// Do not log the query: it carries the authorization code.
++	logger.DebugContext(r.Context(), "Callback start")
 +
 +	response, err := h.cfg.ProxyClient.ValidateOIDCAuthCallback(r.Context(), r.URL.Query())
 +	if err != nil {
@@ -1025,6 +1619,12 @@ index 0d447cd0e1..8bdf7e5160 100644
 +					return redURL.String()
 +				}
 +			}
++		}
++		if errors.Is(err, auth.ErrOIDCNoRoles) {
++			return sso.LoginFailedUnauthorizedRedirectURL
++		}
++		if errors.Is(err, auth.ErrWebSessionCreationFailed) {
++			return sso.LoginFailedUnavailableRedirectURL
 +		}
 +
 +		return sso.LoginFailedBadCallbackRedirectURL
