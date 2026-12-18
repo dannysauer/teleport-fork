@@ -172,9 +172,10 @@ that workflow through the OBS web UI if you want push-triggered service runs.
 The GitHub workflow still uses the trigger token after it has uploaded matching
 assets, which is the safer path for release builds.
 
-`sync-registry.yml` is manual-only until the optional container package is wired.
-If you later enable container publishing, configure OBS to call the
-`workflow_dispatch` endpoint when a container build completes:
+`sync-registry.yml` checks the OBS registry every 30 minutes and publishes a new
+image to ghcr.io only after it passes `helm-artifact-tests.yml`. To pick up a
+container build sooner, configure OBS to call the `workflow_dispatch` endpoint
+when the build completes:
 
 1. In OBS, go to your project → **Webhooks** (or package-level notifications).
 2. Add a webhook pointing to:
@@ -214,6 +215,9 @@ The release pipeline is:
    current `autobuild` commit, updates `obs-build-assets` with matching assets
    and checksums, and calls the OBS trigger token.
 3. OBS — fetches source and vendored build assets via `_service`, then builds RPM and Deb.
+4. `sync-registry.yml` — once OBS has built the container image, tests that
+   image and freshly packaged Helm charts, then copies the image to ghcr.io and
+   pushes the charts. A failed test publishes nothing.
 
 ---
 

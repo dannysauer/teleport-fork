@@ -9,6 +9,10 @@ on:
     paths: ['patches/**']
   pull_request:
     paths: ['patches/**']
+  # Upstream releases can break the patches without anything changing here.
+  # Check the newest stable tag daily so that shows up before the next build.
+  schedule:
+    - cron: '23 9 * * *'
   workflow_dispatch:
 
 jobs:
@@ -16,12 +20,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout autobuild branch
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: autobuild
 
       - name: Checkout upstream source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           fetch-depth: 0
@@ -57,7 +61,7 @@ jobs:
           done
 
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: upstream/go.mod
           cache-dependency-path: upstream/go.sum
