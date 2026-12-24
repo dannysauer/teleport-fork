@@ -52,6 +52,13 @@ jobs:
           EXPECTED_VERSION: ${{ inputs.expected_version || '' }}
           WAIT_FOR_OBS: ${{ inputs.wait_for_obs || 'false' }}
         run: |
+          # Validate before printing it: free text could inject workflow commands.
+          release_re='^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$'
+          if [ -n "$EXPECTED_VERSION" ] && ! [[ "$EXPECTED_VERSION" =~ $release_re ]]; then
+            echo "::error::expected_version must be a release version such as 18.11.1."
+            exit 1
+          fi
+
           attempts=1
           if [ "$WAIT_FOR_OBS" = "true" ]; then
             attempts=120
@@ -59,6 +66,8 @@ jobs:
 
           OBS_VERSION=""
           OBS_DIGEST=""
+          LAST_SEEN=""
+          SUPERSEDED=false
           for attempt in $(seq 1 "$attempts"); do
             echo "Inspecting OBS image (attempt ${attempt}/${attempts})"
 
@@ -66,13 +75,22 @@ jobs:
             # The image is public — no credentials needed.
             INFO=$(skopeo inspect "docker://${{ env.OBS_IMAGE }}:latest" 2>/dev/null || echo "{}")
             OBS_VERSION=$(echo "$INFO" | jq -r '.Labels["org.opencontainers.image.version"] // empty')
+            LAST_SEEN="${OBS_VERSION:-unknown}"
             RAW=$(skopeo inspect --raw "docker://${{ env.OBS_IMAGE }}:latest" 2>/dev/null || true)
 
             if [ -z "$OBS_VERSION" ]; then
               echo "Could not determine OBS image version"
-            elif ! printf '%s' "$OBS_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$'; then
-              echo "OBS image version is not a release version: $OBS_VERSION" >&2
+            elif ! [[ "$OBS_VERSION" =~ $release_re ]]; then
+              # Don't print the label: it could inject workflow commands.
+              echo "OBS image version label is not a release version" >&2
+              LAST_SEEN="invalid label"
               OBS_VERSION=""
+            elif [ -n "$EXPECTED_VERSION" ] && [ "$OBS_VERSION" != "$EXPECTED_VERSION" ] &&
+              [ "$(printf '%s\n' "$EXPECTED_VERSION" "$OBS_VERSION" | sort -V | tail -n 1)" = "$OBS_VERSION" ]; then
+              # A newer release reached OBS first; its own run syncs it.
+              echo "OBS moved past $EXPECTED_VERSION to $OBS_VERSION; leaving it to that version's sync"
+              SUPERSEDED=true
+              break
             elif [ -n "$EXPECTED_VERSION" ] && [ "$OBS_VERSION" != "$EXPECTED_VERSION" ]; then
               echo "OBS is at $OBS_VERSION; waiting for $EXPECTED_VERSION"
             elif [ -z "$RAW" ]; then
@@ -99,6 +117,9 @@ jobs:
           if [ -n "$OBS_VERSION" ] && [ -n "$OBS_DIGEST" ]; then
             echo "version=$OBS_VERSION" >> "$GITHUB_OUTPUT"
             echo "digest=$OBS_DIGEST" >> "$GITHUB_OUTPUT"
+          elif [ -n "$EXPECTED_VERSION" ] && [ "$SUPERSEDED" = false ]; then
+            echo "::error::OBS image $EXPECTED_VERSION isn't ready after $attempts attempt(s) (last seen: $LAST_SEEN)."
+            exit 1
           else
             echo "No ready OBS image available — skipping"
             echo "version=" >> "$GITHUB_OUTPUT"

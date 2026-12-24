@@ -110,19 +110,21 @@ exists, then re-run services or push to `autobuild` to trigger OBS.
 
 ---
 
-## 5. Optional container package
+## 5. Container package
 
-`obs/teleport-container/` is a scaffold, not part of the active RPM/Deb trigger
-path. Do not document or publish `ghcr.io` images or Helm charts from it until
-the container package is wired to the same `obs-build-source` version flow.
+`prep-obs-source.yml` triggers the `teleport-container` package after the RPM
+and Deb package, and `sync-registry.yml` mirrors its image to `ghcr.io`. If you
+don't want the container, remove its line from the "Trigger OBS rebuild" step,
+or that step fails. [`obs/teleport-container/README.md`](obs/teleport-container/README.md)
+covers the repository paths and project config the package needs.
 
-Create a new OBS package named **`teleport-container`** before running these
-commands:
+Create the `home:YOU:teleport` subproject and a package in it named
+**`teleport-container`** before running these commands:
 
 ```bash
-osc checkout home:YOU
-cp obs/teleport-container/_service home:YOU/teleport-container/
-cd home:YOU/teleport-container
+osc checkout home:YOU:teleport
+cp obs/teleport-container/_service home:YOU:teleport/teleport-container/
+cd home:YOU:teleport/teleport-container
 osc add _service
 osc commit -m "bootstrap teleport-container package"
 ```
@@ -131,20 +133,34 @@ osc commit -m "bootstrap teleport-container package"
 
 ## 6. Create an OBS trigger token
 
-OBS trigger tokens let GitHub Actions fire a service re-run on a specific
-package without storing your OBS credentials anywhere.
+An OBS trigger token lets GitHub Actions re-run a package's source services
+without storing your OBS password anywhere. `prep-obs-source.yml` uses one token
+for both packages it triggers:
 
-In the OBS web UI, navigate to your project's **gravitational_teleport** package:
+- `home:YOU / gravitational_teleport`
+- `home:YOU:teleport / teleport-container`
 
-Profile → **Trigger tokens** → New token
+In the OBS web UI, open **Your Tokens** from your user menu and create a token:
 
-- Token type: **Trigger service run**
-- Linked package: `home:YOU / gravitational_teleport`
+- Type: **service**
+- Project name and Package name: leave both empty
+
+Create it as a user who maintains both projects. OBS runs the services with that
+user's permissions.
+
+> [!WARNING]
+> Don't link the token to a package. A linked token ignores the project and
+> package the workflow names, so the `teleport-container` trigger would
+> re-run `gravitational_teleport` instead.
 
 Copy the token value and store it as the `OBS_TRIGGER_TOKEN` GitHub secret
-(step 2 above).
+(step 2 above). The workflow sends it in an `Authorization: Token` header,
+because OBS doesn't read tokens from the URL. If the secret is empty or OBS rejects a
+trigger, the "Trigger OBS rebuild" step fails.
 
-The current workflow triggers only this package.
+To check the token, run `prep-obs-source.yml` and look for `OK` after both
+"Triggering OBS rebuild" lines in that step's log. If the token leaks, use
+**Regenerate Token** on its edit page in OBS and update the secret.
 
 ---
 
@@ -159,7 +175,7 @@ before your first commit:
 | `.github/workflows/sync-registry.yml` | `GHCR_IMAGE` env var (if your image name differs) |
 | `obs/teleport/_service` | `<param name="url">` — point to your fork |
 | `obs/teleport-container/config.xml` | OCI label `org.opencontainers.image.source` |
-| `prep-obs-source.yml` | `OBS_PROJECT` variable inside the trigger step |
+| `prep-obs-source.yml` | Project and package list in the "Trigger OBS rebuild" step |
 | `.obs/workflows.yml` | OBS project and package names |
 
 ---
