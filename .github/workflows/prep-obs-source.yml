@@ -546,17 +546,28 @@ jobs:
           # Assets are uploaded above, so timing is safe.
           # OBS _service uses obs-build-source, updated above to this tag,
           # plus obs-build-assets, updated above with matching assets.
+          if [ -z "$OBS_TRIGGER_TOKEN" ]; then
+            echo "::error::OBS_TRIGGER_TOKEN is not set, so OBS won't build $TAG."
+            exit 1
+          fi
+          failed=0
           for target in \
             "home:dannysauer gravitational_teleport" \
             "home:dannysauer:teleport teleport-container"; do
             OBS_PROJECT="${target% *}"
             package="${target#* }"
             echo "Triggering OBS rebuild: $OBS_PROJECT / $package ($TAG)"
-            curl -sf -X POST \
-              "https://build.opensuse.org/trigger/runservice?project=${OBS_PROJECT}&package=${package}&token=${OBS_TRIGGER_TOKEN}" \
-              && echo "  OK" \
-              || echo "  Warning: trigger failed (OBS may retry on schedule)"
+            # OBS reads the token only from this header, never the URL.
+            if curl -sS --fail-with-body -X POST \
+              -H "Authorization: Token ${OBS_TRIGGER_TOKEN}" \
+              "https://api.opensuse.org/trigger/runservice?project=${OBS_PROJECT}&package=${package}"; then
+              echo "  OK"
+            else
+              echo "::error::OBS trigger failed for $OBS_PROJECT / $package."
+              failed=1
+            fi
           done
+          exit "$failed"
 
       - name: Dispatch registry sync
         env:
